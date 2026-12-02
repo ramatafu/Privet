@@ -1,0 +1,43 @@
+.gradle/
+build/
+.idea/
+*.iml
+*.apk
+*.dm
+*.patch
+*.jpg
+*.zip
+local.properties
+app/release/
+.env
+pool-step2/
+fix-round2/
+relay-guide/
+captures/
+.cxx/
+
+# Build artifacts
+build_OLD_APP/
+build_OLD_ROOT/
+app/build_OLD_APP/
+*.apk
+# === КРИТИЧНО: Локальные базы данных и кэш ===
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+databases/
+
+# === Ключи подписи и секреты ===
+*.jks
+*.keystore
+*.p12
+*.pfx
+secrets.xml
+secrets.properties
+keystore.properties
+
+# === Системный мусор ===
+.DS_Store
+Thumbs.db
+

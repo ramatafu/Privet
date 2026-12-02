@@ -1,0 +1,370 @@
+package com.ramka.app.di
+
+import android.content.Context
+import android.util.Log
+import com.ramka.app.network.AndroidLocalNetworkDetector
+import com.ramka.app.network.LocalNetworkDetector
+import com.ramka.app.connection.NetworkKindMonitor
+import com.ramka.crypto.keys.KeyManager
+import com.ramka.crypto.lora.LoraKeyRepository
+import com.ramka.app.mesh.UnavailableMeshLink
+import com.ramka.network.mesh.MeshLink
+import com.ramka.network.mesh.MeshtasticClient
+import com.ramka.data.repository.LoraContactDirectoryImpl
+import com.ramka.data.repository.MeshtasticTransportRepository
+import com.ramka.domain.lora.LoraContactDirectory
+import com.ramka.domain.lora.RadioTransport
+import com.ramka.crypto.securestorage.SecureKeyStore
+import com.ramka.data.incoming.IncomingMessageProcessor
+import com.ramka.data.repository.CompositeTransportRepository
+import com.ramka.data.repository.ContactRepositoryImpl
+import com.ramka.data.repository.LanTransportRepository
+import com.ramka.data.repository.MessageRepositoryImpl
+import com.ramka.data.repository.OutboxRepositoryImpl
+import com.ramka.domain.model.NetworkAddress
+import com.ramka.domain.repository.ContactRepository
+import com.ramka.domain.repository.IncomingFileStore
+import com.ramka.domain.repository.MessageRepository
+import com.ramka.domain.repository.OutboxRepository
+import com.ramka.domain.repository.TransportRepository
+import com.ramka.domain.usecase.AttemptDeliveryUseCase
+import com.ramka.domain.usecase.AutoResendFailedFilesUseCase
+import com.ramka.domain.usecase.DelayedAckSender
+import com.ramka.domain.usecase.FileTransferManager
+import com.ramka.domain.usecase.HandleIncomingFileUseCase
+import com.ramka.domain.usecase.OfflineFileSignal
+import com.ramka.domain.usecase.ProcessOutboxUseCase
+import com.ramka.domain.usecase.SendFileUseCase
+import com.ramka.domain.usecase.SendMessageUseCase
+import com.ramka.domain.usecase.SendReadAckUseCase
+import com.ramka.domain.util.ActiveChannelTracker
+import com.ramka.domain.util.ChannelSelector
+import com.ramka.domain.util.FileTransferTracker
+import com.ramka.domain.util.Jitter
+import com.ramka.domain.util.OfflineSignalTracker
+import com.ramka.network.local.LanDiscoveryService
+import com.ramka.network.local.SecureLanChannel
+import com.ramka.storage.db.RamkaDatabase
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import java.security.SecureRandom
+import javax.inject.Singleton
+
+private const val LAN_PORT = 48765
+private const val DB_PASSPHRASE_KEY = "db_passphrase"
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+
+    @Provides
+    @Singleton
+    fun provideSecureKeyStore(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context) =
+        SecureKeyStore(ctx)
+
+    @Provides
+    @Singleton
+    fun provideKeyManager(secureKeyStore: SecureKeyStore) = KeyManager(secureKeyStore)
+
+    @Provides
+    @Singleton
+    fun provideDatabase(
+        @dagger.hilt.android.qualifiers.ApplicationContext ctx: Context,
+        secureKeyStore: SecureKeyStore
+    ): RamkaDatabase {
+        var passphrase = secureKeyStore.getBytes(DB_PASSPHRASE_KEY)
+        if (passphrase == null) {
+            passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            secureKeyStore.putBytes(DB_PASSPHRASE_KEY, passphrase)
+        }
+        return RamkaDatabase.build(ctx, passphrase)
+    }
+
+    @Provides
+    fun provideContactDao(db: RamkaDatabase) = db.contactDao()
+
+    @Provides
+    fun provideMessageDao(db: RamkaDatabase) = db.messageDao()
+
+    @Provides
+    fun provideOutboxDao(db: RamkaDatabase) = db.outboxDao()
+
+    @Provides
+    @Singleton
+    fun provideContactRepository(dao: com.ramka.storage.db.ContactDao): ContactRepository =
+        ContactRepositoryImpl(dao)
+
+    @Provides
+    @Singleton
+    fun provideMessageRepository(dao: com.ramka.storage.db.MessageDao): MessageRepository =
+        MessageRepositoryImpl(dao)
+
+    @Provides
+    @Singleton
+    fun provideOutboxRepository(dao: com.ramka.storage.db.OutboxDao): OutboxRepository =
+        OutboxRepositoryImpl(dao)
+
+    @Provides
+    @Singleton
+    fun provideActiveChatTracker() = com.ramka.domain.util.ActiveChatTracker()
+
+    @Provides
+    @Singleton
+    fun provideAppScope(): CoroutineScope = CoroutineScope(
+        SupervisorJob() + CoroutineExceptionHandler { _, e ->
+            Log.e("ramka", "Необработанное исключение в appScope", e)
+        }
+    )
+
+    @Provides
+    @Singleton
+    fun provideLanDiscoveryService(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context) =
+        LanDiscoveryService(ctx)
+
+    @Provides
+    @Singleton
+    fun provideSecureLanChannel(
+        keyManager: KeyManager,
+        contactRepository: ContactRepository
+    ): SecureLanChannel = SecureLanChannel(keyManager, LAN_PORT) { remoteStaticX25519 ->
+        contactRepository.observeContacts().first()
+            .firstOrNull { it.publicKey.contentEquals(remoteStaticX25519) }
+            ?.signingPublicKey
+    }
+
+    @Provides
+    @Singleton
+    fun provideLanTransportRepository(
+        secureLanChannel: SecureLanChannel,
+        appScope: CoroutineScope
+    ): LanTransportRepository = LanTransportRepository(secureLanChannel, appScope)
+
+    /** Какой канал реально использован для каждого контакта в последний раз (индикация в чате). */
+    @Provides
+    @Singleton
+    fun provideActiveChannelTracker() = ActiveChannelTracker()
+
+    // ---- LoRa / Meshtastic ----
+
+    /** Секреты LoRa-пар: в `SecureKeyStore` (мастер-ключ в Android Keystore), не в Room. */
+    @Provides
+    @Singleton
+    fun provideLoraKeyRepository(secureKeyStore: SecureKeyStore) = LoraKeyRepository(secureKeyStore)
+
+    /** Связь с нодой на уровне ToRadio/FromRadio. Пока BLE нет (этап L5), соединения нет; заменяется на BLE-реализацию одной строкой. */
+    @Provides
+    @Singleton
+    fun provideMeshLink(): MeshLink = UnavailableMeshLink()
+
+    /** Клиент Meshtastic: рукопожатие, отправка, приём. Запускается сразу и следит за [MeshLink.connected]. */
+    @Provides
+    @Singleton
+    fun provideRadioTransport(link: MeshLink, appScope: CoroutineScope): RadioTransport =
+        MeshtasticClient(link, appScope).also { it.start() }
+
+    @Provides
+    @Singleton
+    fun provideLoraContactDirectory(contactRepository: ContactRepository): LoraContactDirectory =
+        LoraContactDirectoryImpl(contactRepository)
+
+    @Provides
+    @Singleton
+    fun provideMeshtasticTransport(
+        radio: RadioTransport,
+        keys: LoraKeyRepository,
+        directory: LoraContactDirectory
+    ) = MeshtasticTransportRepository(radio, keys, directory)
+
+    /** Прогноз канала для чата: локальная сеть, затем LoRa. Отправкой не управляет. */
+    @Provides
+    @Singleton
+    fun provideChannelSelector(localNetwork: LocalNetworkDetector, lora: MeshtasticTransportRepository): ChannelSelector = ChannelSelector(
+        isLocalNetworkAvailable = { contact -> contact.lastKnownAddress is NetworkAddress.Lan && localNetwork.isOnLocalNetwork() },
+        isLoraAvailable = { contact -> lora.isAvailableFor(contact) }
+    )
+
+    @Provides
+    @Singleton
+    fun provideLocalNetworkDetector(
+        @dagger.hilt.android.qualifiers.ApplicationContext ctx: Context
+    ): LocalNetworkDetector = AndroidLocalNetworkDetector(ctx)
+
+    /** Единственный TransportRepository для остального приложения (Outbox, ACK, приём). */
+    @Provides
+    @Singleton
+    fun provideTransportRepository(
+        lan: LanTransportRepository,
+        lora: MeshtasticTransportRepository,
+        activeChannels: ActiveChannelTracker
+    ): TransportRepository = CompositeTransportRepository(lan = lan, lora = lora, onChannelUsed = activeChannels::report)
+
+    @Provides
+    @Singleton
+    fun provideIncomingFileStore(store: com.ramka.app.files.AndroidIncomingFileStore): IncomingFileStore = store
+
+    @Provides
+    @Singleton
+    fun provideHandleIncomingFileUseCase(
+        messageRepository: MessageRepository,
+        contactRepository: ContactRepository,
+        store: IncomingFileStore,
+        tracker: FileTransferTracker,
+        activeChat: com.ramka.domain.util.ActiveChatTracker
+    ) = HandleIncomingFileUseCase(messageRepository, contactRepository, store, tracker) { activeChat.isOpen(it) }
+
+    @Provides
+    @Singleton
+    fun provideIncomingMessageProcessor(
+        @dagger.hilt.android.qualifiers.ApplicationContext ctx: Context,
+        contactRepository: ContactRepository,
+        messageRepository: MessageRepository,
+        transportRepository: TransportRepository,
+        activeChat: com.ramka.domain.util.ActiveChatTracker,
+        jitter: Jitter,
+        handleIncomingFile: HandleIncomingFileUseCase,
+        incomingFileStore: com.ramka.app.files.AndroidIncomingFileStore
+    ): IncomingMessageProcessor = IncomingMessageProcessor(
+        contactRepository, messageRepository, transportRepository, activeChat, jitter,
+        handleIncomingFile = handleIncomingFile,
+        // Собеседник удалил файловое сообщение у всех — стираем и сам принятый файл.
+        onMessageRemoved = { removed ->
+            val body = removed.body
+            if (body is com.ramka.domain.model.MessageBody.File) {
+                com.ramka.app.files.AndroidIncomingFileStore.transferIdFrom(body.uri)
+                    ?.let { incomingFileStore.deleteStoredFile(it) }
+            }
+        }
+    ) { saved ->
+        val body = saved.body
+        if (body is com.ramka.domain.model.MessageBody.Text && body.text == OfflineFileSignal.TEXT) {
+            // Собеседник не смог передать нам файл: показываем понятное уведомление вместо общего.
+            com.ramka.app.notifications.RamkaNotifications.showFileSignalNotification(ctx)
+        } else {
+            com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx)
+        }
+    }
+
+    @Provides
+    fun provideAttemptDeliveryUseCase(
+        contactRepository: ContactRepository,
+        transportRepository: TransportRepository
+    ): AttemptDeliveryUseCase = AttemptDeliveryUseCase(contactRepository, transportRepository)
+
+    // Singleton: у ProcessOutboxUseCase есть состояние (inFlight), общее для приложения, sweep-воркера и триггеров.
+    @Provides
+    @Singleton
+    fun provideProcessOutboxUseCase(
+        outboxRepository: OutboxRepository,
+        messageRepository: MessageRepository,
+        attemptDelivery: AttemptDeliveryUseCase,
+        jitter: Jitter
+    ): ProcessOutboxUseCase = ProcessOutboxUseCase(outboxRepository, messageRepository, attemptDelivery, jitter)
+
+    /** Живой прогресс передач файлов (этап 6.4): один на всё приложение — его читают и отправитель, и UI. */
+    @Provides
+    @Singleton
+    fun provideFileTransferTracker() = FileTransferTracker()
+
+    @Provides
+    @Singleton
+    fun provideSendFileUseCase(
+        messageRepository: MessageRepository,
+        tracker: FileTransferTracker,
+        attemptDelivery: AttemptDeliveryUseCase,
+        offlineSignal: OfflineFileSignal,
+        appScope: CoroutineScope
+    ): SendFileUseCase = SendFileUseCase(
+        messageRepository,
+        tracker,
+        { contactId, payload -> attemptDelivery(contactId, payload) },
+        // Сигнал уходит в appScope: передача файла завершается сразу, «Повторить» не ждёт сеть.
+        onConnectionFailed = { contactId, messageId ->
+            appScope.launch { offlineSignal(contactId, messageId) }
+        }
+    )
+
+    /** Один трекер на процесс: защита от спама сигналом «вам пытаются отправить файл» (в памяти). */
+    @Provides
+    @Singleton
+    fun provideOfflineSignalTracker() = OfflineSignalTracker()
+
+    /** Сигнал идёт обычным текстовым путём (saveOutgoing + Outbox + доставка), не файловым транспортом. */
+    @Provides
+    @Singleton
+    fun provideOfflineFileSignal(
+        contactRepository: ContactRepository,
+        messageRepository: MessageRepository,
+        outboxRepository: OutboxRepository,
+        attemptDelivery: AttemptDeliveryUseCase,
+        tracker: OfflineSignalTracker
+    ): OfflineFileSignal {
+        val sendMessage = SendMessageUseCase(contactRepository, messageRepository, outboxRepository, attemptDelivery)
+        return OfflineFileSignal(tracker) { contactId, text -> sendMessage(contactId, text) }
+    }
+
+    @Provides
+    @Singleton
+    fun provideFileTransferManager(
+        appScope: CoroutineScope,
+        sendFile: SendFileUseCase
+    ) = FileTransferManager(appScope, sendFile)
+
+    @Provides
+    @Singleton
+    fun provideAutoResendFailedFilesUseCase(
+        messageRepository: MessageRepository,
+        contactRepository: ContactRepository,
+        fileTransferManager: FileTransferManager
+    ) = AutoResendFailedFilesUseCase(messageRepository, contactRepository, fileTransferManager)
+
+    /** Единый источник джиттера (этап 2.5): границы — в PrivacyTimingConfig, по умолчанию ВКЛ. */
+    @Provides
+    @Singleton
+    fun provideJitter(): Jitter = Jitter()
+
+    /** Singleton: один Mutex на все вызовы, чтобы повторный показ чата не дублировал READ-ACK. */
+    @Provides
+    @Singleton
+    fun provideSendReadAckUseCase(
+        messageRepository: MessageRepository,
+        attemptDelivery: AttemptDeliveryUseCase,
+        jitter: Jitter,
+        appScope: CoroutineScope
+    ): SendReadAckUseCase = SendReadAckUseCase(
+        messageRepository,
+        appScope,
+        DelayedAckSender({ contactId, payload -> attemptDelivery(contactId, payload) }, jitter)::send
+    )
+
+    @Provides
+    @Singleton
+    fun provideAppPreferences(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context) =
+        com.ramka.app.preferences.AppPreferences(ctx)
+
+    @Provides
+    @Singleton
+    fun provideLanVisibilityController(
+        prefs: com.ramka.app.preferences.AppPreferences
+    ) = com.ramka.app.discovery.LanVisibilityController(prefs)
+
+    @Provides
+    @Singleton
+    fun provideBackgroundDeliveryController(
+        @dagger.hilt.android.qualifiers.ApplicationContext ctx: Context,
+        prefs: com.ramka.app.preferences.AppPreferences
+    ) = com.ramka.app.background.BackgroundDeliveryController(
+        prefs,
+        com.ramka.app.background.WorkManagerSweepScheduler(ctx),
+        com.ramka.app.background.ForegroundPersistentService(ctx)
+    )
+
+    @Provides
+    fun provideLanPort(): Int = LAN_PORT
+}
