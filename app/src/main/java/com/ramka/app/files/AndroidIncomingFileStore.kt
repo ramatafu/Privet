@@ -332,7 +332,7 @@ class AndroidIncomingFileStore @Inject constructor(
         private const val TEMP_DIR = "incoming_files"
         private const val ENCRYPTED_DIR = "encrypted_media"
         private const val OPEN_DIR = "open"
-        private const val PUBLIC_SUBDIR = "ramka"
+        private const val PUBLIC_SUBDIR = "privet"
         private val ID_REGEX = Regex("^[0-9a-fA-F-]{36}$")
 
         private const val USE_FALLBACK_CRYPTO = false
