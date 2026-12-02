@@ -56,8 +56,8 @@ import androidx.compose.ui.unit.sp
 import com.ramka.app.R
 import kotlinx.coroutines.delay
 
-private const val GITHUB_TEXT = "github.com/ramatafu/ramka"
-private const val GITHUB_URL = "https://github.com/ramatafu/ramka"
+private const val GITHUB_TEXT = "github.com/ramatafu/Privet"
+private const val GITHUB_URL = "https://github.com/ramatafu/Privet"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,7 +149,7 @@ fun AboutScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(24.dp))
             AboutSection(icon = Icons.Filled.Security, title = "Безопасность") {
-                AboutLine("Сквозное шифрование (Noise IK + AEAD)")
+                AboutLine("Сквозное шифрование (XChaCha20-Poly1305)")
                 AboutLine("Perfect Forward Secrecy (PFS)")
                 AboutLine("Android Keystore")
             }
