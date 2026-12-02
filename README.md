@@ -66,6 +66,8 @@ ramka/
 ├── crypto/     — Noise IK (IkHandshake), SessionCipher, KeyManager, SecureKeyStore, FramePadding
 └── storage/    — Room DAO, миграции БД
 
+`.proto` в `network/proto/` — только для генерации тестовых векторов, в APK не входят (вне `src/main`).
+
 
 ## Как проверить вручную
 

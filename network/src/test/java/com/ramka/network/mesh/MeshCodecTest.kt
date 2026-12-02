@@ -54,11 +54,12 @@ class MeshCodecTest {
     @Test fun `node_info with cyrillic names, key, float and unsigned last_heard`() {
         val m = decode(MeshtasticVectors.FROM_NODE_INFO) as FromRadioMsg.NodeInfo
         assertEquals(0xBBBBBBBB.toInt(), m.num)
-        assertEquals("!bbbbbbbb", m.user!!.id)
-        assertEquals("Борис (Heltec)", m.user!!.longName)
-        assertEquals("БОР", m.user!!.shortName)
-        assertEquals(43, m.user!!.hwModel)
-        assertArrayEquals(ByteArray(32) { it.toByte() }, m.user!!.publicKey)
+        val user = requireNotNull(m.user) { "user отсутствует" }
+        assertEquals("!bbbbbbbb", user.id)
+        assertEquals("Борис (Heltec)", user.longName)
+        assertEquals("БОР", user.shortName)
+        assertEquals(43, user.hwModel)
+        assertArrayEquals(ByteArray(32) { it.toByte() }, user.publicKey)
         assertEquals(1700000000L, m.lastHeardSec)
         assertEquals(5.5f, m.snr, 0f)
     }
