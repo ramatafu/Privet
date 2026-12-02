@@ -163,7 +163,7 @@ class LanDiscoveryService(context: Context) {
     }
 
     companion object {
-        private const val SERVICE_TYPE = "_ramka._tcp."
+        private const val SERVICE_TYPE = "_privet._tcp."
     }
 }
 

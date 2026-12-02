@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** Хранилище флага mDNS. Реализация — обычные SharedPreferences ([com.ramka.app.preferences.AppPreferences]). */
 interface MdnsPrefs {
-    /** Вещать и искать сервис `_ramka._tcp.` через mDNS. По умолчанию ВКЛ. */
+    /** Вещать и искать сервис `_privet._tcp.` через mDNS. По умолчанию ВКЛ. */
     var mdnsEnabled: Boolean
 }
 
