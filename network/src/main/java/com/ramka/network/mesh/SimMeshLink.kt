@@ -1,0 +1,166 @@
+package com.ramka.network.mesh
+
+import com.ramka.domain.lora.MeshNodeId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+
+/** Симулированная соседняя нода: попадает в выгрузку NodeDB и может «говорить» через [SimMeshLink.injectFrom]. */
+class SimNode(val num: Int, val longName: String, val shortName: String) {
+    val nodeId: String get() = MeshNodeId.format(num)
+}
+
+/**
+ * Эмуляция ноды Meshtastic для разработки и тестов (этап L4.5): позволяет пройти весь цикл «рукопожатие → отправка → приём»
+ * без железа и без BLE. На стороне [MeshtasticClient] она неотличима от настоящей связи ([MeshLink]).
+ *
+ * Поведение:
+ *  - `want_config_id` → `my_info`, по одному `node_info` на каждую из [peers], `config_complete_id` с тем же числом;
+ *  - `ToRadio.packet` на порт [echoPort] → `QueueStatus` (res = 0) и, если [echo] включено, эхо через [echoDelayMs]:
+ *    тот же payload возвращается как пакет ОТ адресата (`from = to`). Так работает любой nodeId из QR, а не только узлы [peers];
+ *    для широковещательного адреса эхо приходит от первого из [peers];
+ *  - `disconnect` → связь падает (`connected = false`); `heartbeat` игнорируется.
+ *
+ * Связь изначально разорвана: [connect] поднимает её, [disconnectLink] роняет. Сервисные сообщения [injectFrom] — «нода X что-то сказала».
+ * Никакой сети и никакого железа класс не использует.
+ *
+ * @param ownNodeNum номер «нашей» симулированной ноды
+ */
+class SimMeshLink(
+    private val scope: CoroutineScope,
+    val ownNodeNum: Int = DEFAULT_OWN_NODE,
+    val peers: List<SimNode> = listOf(SimNode(DEFAULT_PEER_NODE, "Борис (sim)", "БОР")),
+    @Volatile var echo: Boolean = true,
+    @Volatile var echoDelayMs: Long = 300,
+    private val echoPort: Int = MeshPort.PRIVATE_APP
+) : MeshLink {
+
+    private val _connected = MutableStateFlow(false)
+    override val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+    private var rx = Channel<ByteArray>(Channel.UNLIMITED)
+    override val fromRadio: Flow<ByteArray> = flow { emitAll(rx.receiveAsFlow()) } // канал берётся в момент подписки: после connect() он новый
+
+    val ownNodeId: String get() = MeshNodeId.format(ownNodeNum)
+
+    /** Поднимает «соединение» (клиент сам начнёт рукопожатие). Новый канал: хвост прошлого сеанса не просачивается. */
+    fun connect() {
+        rx.close()
+        rx = Channel(Channel.UNLIMITED)
+        _connected.value = true
+    }
+
+    /** Роняет связь, как разрыв BLE. */
+    fun disconnectLink() {
+        _connected.value = false
+    }
+
+    override suspend fun disconnect() = disconnectLink()
+
+    /** Пакет PRIVATE_APP «из эфира» от ноды [fromNum] нашей ноде; для проверки приёма без отправки. */
+    fun injectFrom(fromNum: Int, payload: ByteArray, port: Int = echoPort) {
+        if (_connected.value) rx.trySend(framePacket(fromNum, ownNodeNum, port, payload))
+    }
+
+    override suspend fun write(toRadio: ByteArray): Boolean {
+        if (!_connected.value) return false
+        try {
+            handleToRadio(toRadio)
+        } catch (e: ProtoException) {
+            return false
+        }
+        return true
+    }
+
+    private fun handleToRadio(bytes: ByteArray) {
+        val r = ProtoReader(bytes)
+        while (r.hasMore()) {
+            val tag = r.readTag()
+            val wire = tag and 7
+            when (tag ushr 3) {
+                1 -> if (wire == 2) handlePacket(r.readMessage()) else r.skip(wire)
+                3 -> if (wire == 0) sendConfig(r.readVarint().toInt()) else r.skip(wire)
+                4 -> { r.skip(wire); _connected.value = false }
+                else -> r.skip(wire) // heartbeat (7) и прочее
+            }
+        }
+    }
+
+    private fun handlePacket(r: ProtoReader) {
+        var to = 0; var id = 0; var port = 0; var payload = ByteArray(0)
+        while (r.hasMore()) {
+            val tag = r.readTag()
+            val wire = tag and 7
+            when (tag ushr 3) {
+                2 -> if (wire == 5) to = r.readFixed32() else r.skip(wire)
+                4 -> if (wire == 2) {
+                    val d = r.readMessage()
+                    while (d.hasMore()) {
+                        val dt = d.readTag()
+                        val dw = dt and 7
+                        when (dt ushr 3) {
+                            1 -> if (dw == 0) port = d.readVarint().toInt() else d.skip(dw)
+                            2 -> if (dw == 2) payload = d.readBytes() else d.skip(dw)
+                            else -> d.skip(dw)
+                        }
+                    }
+                } else r.skip(wire)
+                6 -> if (wire == 5) id = r.readFixed32() else r.skip(wire)
+                else -> r.skip(wire)
+            }
+        }
+        // Нода приняла пакет в очередь передачи.
+        val status = ProtoWriter().apply { varint(2, 16); varint(3, 16); varint(4, id.toLong() and 0xFFFFFFFFL) }.toByteArray()
+        rx.trySend(ProtoWriter().apply { message(11, status) }.toByteArray())
+
+        if (echo && port == echoPort) {
+            val from = if (to == MESH_BROADCAST_NUM) peers.firstOrNull()?.num ?: return else to
+            val frame = framePacket(from, ownNodeNum, port, payload)
+            val channel = rx // эхо адресовано тому сеансу, в котором отправлено
+            scope.launch {
+                delay(echoDelayMs)
+                channel.trySend(frame)
+            }
+        }
+    }
+
+    private fun sendConfig(nonce: Int) {
+        rx.trySend(ProtoWriter().apply { message(3, ProtoWriter().apply { varint(1, ownNodeNum.toLong() and 0xFFFFFFFFL) }.toByteArray()) }.toByteArray())
+        for (p in peers) {
+            val user = ProtoWriter().apply {
+                bytes(1, p.nodeId.toByteArray())
+                bytes(2, p.longName.toByteArray())
+                bytes(3, p.shortName.toByteArray())
+            }.toByteArray()
+            val node = ProtoWriter().apply {
+                varint(1, p.num.toLong() and 0xFFFFFFFFL)
+                message(2, user)
+                fixed32(5, (System.currentTimeMillis() / 1000).toInt())
+            }.toByteArray()
+            rx.trySend(ProtoWriter().apply { message(4, node) }.toByteArray())
+        }
+        rx.trySend(ProtoWriter().apply { varint(7, nonce.toLong() and 0xFFFFFFFFL) }.toByteArray())
+    }
+
+    private fun framePacket(from: Int, to: Int, port: Int, payload: ByteArray): ByteArray {
+        val data = ProtoWriter().apply { varint(1, port.toLong()); bytes(2, payload) }.toByteArray()
+        val pkt = ProtoWriter().apply { fixed32(1, from); fixed32(2, to); message(4, data); fixed32(6, nextPacketId()) }.toByteArray()
+        return ProtoWriter().apply { message(2, pkt) }.toByteArray()
+    }
+
+    private var packetCounter = 0x1000
+    private fun nextPacketId(): Int = synchronized(this) { ++packetCounter }
+
+    companion object {
+        const val DEFAULT_OWN_NODE: Int = 0x51D0A001
+        const val DEFAULT_PEER_NODE: Int = 0x51D0B002
+    }
+}
