@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Интернет-режим (этап 4) и LAN-сокеты -->
+    <!-- Нужно Android для ЛЮБЫХ сокетов, включая LAN. Внешний трафик закрыт в коде: LanAddressPolicy (только локальные адреса) и LanSocketBinder (только Wi-Fi/Ethernet), см. DEVIATIONS.md, L-14 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Сканирование QR -->
     <uses-permission android:name="android.permission.CAMERA" />

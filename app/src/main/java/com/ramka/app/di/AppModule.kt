@@ -130,10 +130,16 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideLanSocketBinder(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context) =
+        com.ramka.app.network.LanSocketBinder(ctx)
+
+    @Provides
+    @Singleton
     fun provideSecureLanChannel(
         keyManager: KeyManager,
-        contactRepository: ContactRepository
-    ): SecureLanChannel = SecureLanChannel(keyManager, LAN_PORT) { remoteStaticX25519 ->
+        contactRepository: ContactRepository,
+        lanBinder: com.ramka.app.network.LanSocketBinder
+    ): SecureLanChannel = SecureLanChannel(keyManager, LAN_PORT, socketBinder = lanBinder::bind) { remoteStaticX25519 ->
         contactRepository.observeContacts().first()
             .firstOrNull { it.publicKey.contentEquals(remoteStaticX25519) }
             ?.signingPublicKey

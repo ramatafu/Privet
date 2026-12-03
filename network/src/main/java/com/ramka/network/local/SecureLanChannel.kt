@@ -46,6 +46,8 @@ class SecureLanChannel(
     private val port: Int,
     private val handshakeTimeoutMillis: Long = HANDSHAKE_TIMEOUT_MILLIS,
     private val dataIdleTimeoutMillis: Int = DATA_IDLE_TIMEOUT_MILLIS,
+    /** Привязывает исходящий сокет к локальной сети (Wi-Fi/Ethernet) ДО connect; бросает [java.io.IOException], если такой сети нет. */
+    private val socketBinder: (Socket) -> Unit = {},
     private val lookupSigningKey: suspend (remoteStaticX25519: ByteArray) -> ByteArray?
 ) {
     private var serverSocket: ServerSocket? = null
@@ -66,6 +68,10 @@ class SecureLanChannel(
                     server.accept()
                 } catch (e: Exception) {
                     if (server.isClosed) break else continue
+                }
+                if (!LanAddressPolicy.isLocal(client.inetAddress)) { // политика «только локальная сеть»: чужие адреса отсекаются сразу
+                    runCatching { client.close() }
+                    continue
                 }
                 launch(Dispatchers.IO) {
                     val result = runCatching { processIncomingSocket(client) }.getOrNull()
@@ -134,7 +140,9 @@ class SecureLanChannel(
             // Тело длиннее FramePadding.MAX_PAYLOAD_SIZE даёт IllegalArgumentException и
             // попадает в catch ниже (false) ДО открытия соединения.
             val body = FramePadding.pad(plaintext)
+            if (!LanAddressPolicy.allows(host)) return@withContext false // не локальный адрес или имя хоста: не соединяемся и не резолвим
             Socket().use { socket ->
+                socketBinder(socket)
                 socket.connect(InetSocketAddress(host, port), timeoutMillis)
                 exchangeOverSocket(socket, remoteStaticX25519, remoteSigningPublicKey, body, timeoutMillis)
             }
