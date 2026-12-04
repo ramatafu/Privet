@@ -97,6 +97,15 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideGroupDao(db: RamkaDatabase) = db.groupDao()
+
+    @Provides
+    @Singleton
+    fun provideGroupRepository(dao: com.ramka.storage.db.GroupDao): com.ramka.domain.repository.GroupRepository =
+        com.ramka.data.repository.GroupRepositoryImpl(dao)
+
+    @Provides
+    @Singleton
     fun provideContactRepository(dao: com.ramka.storage.db.ContactDao): ContactRepository =
         ContactRepositoryImpl(dao)
 

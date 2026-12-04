@@ -9,14 +9,15 @@ import androidx.room.migration.Migration
 import net.sqlcipher.database.SupportFactory
 
 @Database(
-    entities = [ContactEntity::class, MessageEntity::class, OutboxEntity::class],
-    version = 8,
+    entities = [ContactEntity::class, MessageEntity::class, OutboxEntity::class, GroupEntity::class, GroupMemberEntity::class],
+    version = 9,
     exportSchema = true
 )
 abstract class RamkaDatabase : RoomDatabase() {
     abstract fun contactDao(): ContactDao
     abstract fun messageDao(): MessageDao
     abstract fun outboxDao(): OutboxDao
+    abstract fun groupDao(): GroupDao
 
     companion object {
 
@@ -116,6 +117,26 @@ abstract class RamkaDatabase : RoomDatabase() {
         }
 
         /**
+         * v8 -> v9 (Privet, каркас групп): таблицы `groups` и `group_members`. Существующие таблицы не меняются — контакты и
+         * переписка не теряются. Ключ группы до этапа L8 — пустой BLOB (заглушка).
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `groups` (`groupId` TEXT NOT NULL, `name` TEXT NOT NULL, `groupKey` BLOB NOT NULL, " +
+                        "`keyEpoch` INTEGER NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`groupId`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `group_members` (`groupId` TEXT NOT NULL, `contactId` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`groupId`, `contactId`), " +
+                        "FOREIGN KEY(`groupId`) REFERENCES `groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                        "FOREIGN KEY(`contactId`) REFERENCES `contacts`(`localId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_group_members_contactId` ON `group_members` (`contactId`)")
+            }
+        }
+
+        /**
          * Пароль БД — случайный ключ, сгенерированный один раз и хранящийся
          * в [com.ramka.crypto.securestorage.SecureKeyStore] (вызывающая сторона
          * передаёт его сюда, чтобы storage-модуль не зависел от crypto напрямую).
@@ -124,7 +145,7 @@ abstract class RamkaDatabase : RoomDatabase() {
             val factory = SupportFactory(passphrase)
             return Room.databaseBuilder(context, RamkaDatabase::class.java, "ramka.db")
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build()
         }
     }
