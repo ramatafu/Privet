@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Передний план адаптивной иконки (108x108dp). Логотип занимает 44dp по центру: помещается в безопасную
-    зону (круг 66dp), поэтому не обрезается ни одной маской. Размеры штрихов сняты с исходного PNG.
-    Этот же слой используется как monochrome (тематические иконки Android 13+) и как иконка заставки Android 12+.
+    Передний план адаптивной иконки (108x108dp). Кольцо логотипа — 66dp по центру: ровно безопасная зона (круг 66dp), поэтому
+    не обрезается ни одной маской. Источник: branding/logo.svg; штрихи толще, чтобы читалась тематическая (monochrome) иконка.
+    Этот же слой используется как monochrome (Android 13+) и как иконка заставки Android 12+.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -10,17 +10,15 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:pathData="M33.12,33.12 L74.88,33.12 L74.88,74.88 L33.12,74.88 Z"
+        android:pathData="M21.00,54 A33.00,33.00 0 1,0 87.00,54 A33.00,33.00 0 1,0 21.00,54"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.24"
-        android:strokeLineJoin="round" />
+        android:strokeWidth="2.0" />
     <path
-        android:pathData="M40.86,40.86 L67.14,40.86 L67.14,67.14 L40.86,67.14 Z"
+        android:pathData="M70.22,48.87 A16.50,16.50 0 0,0 59.13,37.77 M48.87,37.77 A16.50,16.50 0 0,0 37.77,48.87 M37.77,59.13 A16.50,16.50 0 0,0 48.87,70.22 M59.13,70.22 A16.50,16.50 0 0,0 70.22,59.13"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.1"
-        android:strokeLineJoin="miter" />
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round" />
     <path
-        android:pathData="M33.12,33.12 L40.86,40.86 M74.88,33.12 L67.14,40.86 M74.88,74.88 L67.14,67.14 M33.12,74.88 L40.86,67.14"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.1" />
+        android:pathData="M50.60,54 a3.4,3.4 0 1,0 6.8,0 a3.4,3.4 0 1,0 -6.8,0 Z"
+        android:fillColor="#FFFFFF" />
 </vector>
