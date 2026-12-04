@@ -301,21 +301,21 @@ fun TerminalEasterEgg(onDismiss: () -> Unit) {
                 .align(Alignment.TopStart)
         ) {
             Text(
-                text = "Ramka OS v1.0.0 (tty1)\nRamka: a privacy-first P2P messenger.\n\n",
+                text = "Privet OS (tty1)\nPrivet: off-grid messenger over LAN/LoRa.\n\n",
                 color = KaliGreen,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 14.sp
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "root@ramka:~# ",
+                    text = "root@privet:~# ",
                     color = KaliGreen,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 16.sp
                 )
                 // Мигающий блок-курсор
                 Text(
-                    text = "█",
+                    text = "_",
                     color = if (cursorVisible) KaliGreen else Color.Black,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 16.sp
