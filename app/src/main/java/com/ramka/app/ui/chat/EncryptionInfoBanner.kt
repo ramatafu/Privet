@@ -19,10 +19,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /** Ключ элемента в LazyColumn: не пересекается с localId сообщений. */
-internal const val ENCRYPTION_BANNER_KEY = "ramka:encryption-info"
+internal const val ENCRYPTION_BANNER_KEY = "privet:encryption-info"
 
 private const val ENCRYPTION_INFO_TEXT =
-    "Сообщения защищены сквозным шифрованием (Noise IK). Ключи хранятся только на ваших устройствах."
+    "Сквозное шифрование XChaCha20-Poly1305. Ключи хранятся в Android Keystore + SecureKeyStore, только на ваших устройствах. " +
+        "Off-grid (LAN/LoRa), без серверов. Forward secrecy: по LAN — свежие ключи на каждое соединение; " +
+        "по LoRa — эпохи и хэш-храповик (в протоколе заложены, включение — в разработке)."
 
 /**
  * Системная подсказка о шифровании в начале чата. Не сообщение: без пузыря, времени, статуса и записи в БД.
