@@ -66,7 +66,7 @@ object PanicWipe {
         step { context.getExternalFilesDirs(null)?.forEach { d -> d?.let { step { deleteChildren(it, emptySet()) } } } }
     }
 
-    /** Копии, которые пользователь сам экспортировал кнопкой «Сохранить» (…/ramka/). Android 10+. */
+    /** Копии, которые пользователь сам экспортировал кнопкой «Сохранить» (…/privet/, а также прежние …/ramka/). Android 10+. */
     fun wipeMediaStoreExports(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val collections = listOf(
@@ -77,8 +77,11 @@ object PanicWipe {
         )
         val where = "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ? AND " +
             "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        // Папка экспорта переименована Download/ramka -> Download/privet; прежнюю тоже чистим (файлы от старых версий).
         collections.forEach { uri ->
-            step { context.contentResolver.delete(uri, where, arrayOf(context.packageName, "%/ramka/%")) }
+            listOf("%/privet/%", "%/ramka/%").forEach { pattern ->
+                step { context.contentResolver.delete(uri, where, arrayOf(context.packageName, pattern)) }
+            }
         }
     }
 

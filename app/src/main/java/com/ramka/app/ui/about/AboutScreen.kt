@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ramka.app.R
+import com.ramka.app.panic.findActivity
 import kotlinx.coroutines.delay
 
 private const val GITHUB_TEXT = "github.com/ramatafu/Privet"
@@ -61,10 +62,12 @@ private const val GITHUB_URL = "https://github.com/ramatafu/Privet"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(onBack: () -> Unit, panicViewModel: com.ramka.app.panic.PanicViewModel = androidx.hilt.navigation.compose.hiltViewModel()) {
     val context = LocalContext.current
     val versionName = remember { readVersionName(context) }
     val uriHandler = LocalUriHandler.current
+    // Скрытая кнопка паники: 5 быстрых нажатий на название приложения -> чёрный экран и полный сброс без диалогов.
+    val panicTaps = remember { com.ramka.app.panic.TapBurstDetector(taps = 5, windowMs = 3_000L) }
 
     // Логика пасхалки: счётчик нажатий и флаг показа терминала
     var tapCount by remember { mutableStateOf(0) }
@@ -115,7 +118,14 @@ fun AboutScreen(onBack: () -> Unit) {
                 text = "Privet",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
+                modifier = Modifier.align(Alignment.CenterHorizontally).clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() }
+                ) {
+                    if (panicTaps.onTap(android.os.SystemClock.elapsedRealtime())) {
+                        panicViewModel.panic(context.findActivity())
+                    }
+                }
             )
             Spacer(Modifier.height(4.dp))
             Text(
