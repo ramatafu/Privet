@@ -8,6 +8,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +52,20 @@ class SimMeshLink(
     @Volatile var echoDelayMs: Long = 300,
     private val echoPort: Int = MeshPort.PRIVATE_APP
 ) : MeshLink {
+
+    /**
+     * Откуда симулятор берёт ключ пары для адресата, если [registerPairing] для него не вызывали: по nodeId возвращает шифр СИМУЛЯТОРА
+     * (обратная роль) или null. В приложении это ключи из SecureKeyStore, поэтому эхо работает и после перезапуска, и для любого
+     * LoRa-контакта. Каждый вызов даёт новый шифр: симулятор обнуляет его после использования.
+     */
+    @Volatile var pairingResolver: suspend (nodeId: String) -> LoraCipher? = { null }
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 64)
+
+    /** Что видит «нода»: принятые пакеты, отчёты очереди, эхо и причины, по которым эха нет. Для журнала dev-экрана. */
+    val events: SharedFlow<String> = _events
+
+    private fun event(text: String) { _events.tryEmit(text) }
 
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -101,7 +117,7 @@ class SimMeshLink(
     }
 
     override suspend fun write(toRadio: ByteArray): Boolean {
-        if (!_connected.value) return false
+        if (!_connected.value) { event("sim: запись при разорванной связи"); return false }
         try {
             handleToRadio(toRadio)
         } catch (e: ProtoException) {
@@ -110,7 +126,7 @@ class SimMeshLink(
         return true
     }
 
-    private fun handleToRadio(bytes: ByteArray) {
+    private suspend fun handleToRadio(bytes: ByteArray) {
         val r = ProtoReader(bytes)
         while (r.hasMore()) {
             val tag = r.readTag()
@@ -124,7 +140,7 @@ class SimMeshLink(
         }
     }
 
-    private fun handlePacket(r: ProtoReader) {
+    private suspend fun handlePacket(r: ProtoReader) {
         var to = 0; var id = 0; var port = 0; var payload = ByteArray(0)
         while (r.hasMore()) {
             val tag = r.readTag()
@@ -151,18 +167,35 @@ class SimMeshLink(
         val status = ProtoWriter().apply { varint(2, 16); varint(3, 16); varint(4, id.toLong() and 0xFFFFFFFFL) }.toByteArray()
         rx.trySend(ProtoWriter().apply { message(11, status) }.toByteArray())
 
-        if (echo && port == echoPort) {
-            val from = if (to == MESH_BROADCAST_NUM) peers.firstOrNull()?.num ?: return else to
-            val pairing = pairings[from]
-            val outPayload = if (pairing != null) {
-                synchronized(pairing) { pairing.open(payload)?.let { pairing.seal(it.type, it.plaintext, it.epoch) } } ?: return
-            } else payload
-            val frame = framePacket(from, ownNodeNum, port, outPayload)
-            val channel = rx // эхо адресовано тому сеансу, в котором отправлено
-            scope.launch {
-                delay(echoDelayMs)
-                channel.trySend(frame)
+        event("sim: ← пакет to=${MeshNodeId.format(to)} port=$port ${payload.size} Б")
+        if (!echo) { event("sim: эхо выключено"); return }
+        if (port != echoPort) { event("sim: порт $port не PRIVATE_APP — эхо не делаю"); return }
+
+        val from = if (to == MESH_BROADCAST_NUM) peers.firstOrNull()?.num ?: return else to
+        val fromId = MeshNodeId.format(from)
+        val explicit = pairings[from]
+        val cipher = explicit ?: pairingResolver(fromId)
+        val outPayload = if (cipher != null) {
+            val sealed = try {
+                synchronized(cipher) { cipher.open(payload)?.let { cipher.seal(it.type, it.plaintext, it.epoch) } }
+            } finally {
+                if (cipher !== explicit) cipher.wipe()
             }
+            if (sealed == null) {
+                event("sim: кадр для $fromId не открылся ключом пары — эхо не отправляю")
+                return
+            }
+            sealed
+        } else {
+            event("sim: пары для $fromId нет (контакт не найден по nodeId) — эхо без шифрования, приложение его не прочитает")
+            payload
+        }
+        val frame = framePacket(from, ownNodeNum, port, outPayload)
+        val channel = rx // эхо адресовано тому сеансу, в котором отправлено
+        scope.launch {
+            delay(echoDelayMs)
+            channel.trySend(frame)
+            event("sim: → эхо от $fromId, ${outPayload.size} Б")
         }
     }
 

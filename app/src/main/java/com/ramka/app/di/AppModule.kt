@@ -175,7 +175,16 @@ object AppModule {
     /** Связь с нодой на уровне ToRadio/FromRadio. Пока BLE нет (этап L5), соединения нет; заменяется на BLE-реализацию одной строкой. */
     @Provides
     @Singleton
-    fun provideSimMeshLink(appScope: CoroutineScope): com.ramka.network.mesh.SimMeshLink = com.ramka.network.mesh.SimMeshLink(appScope)
+    fun provideSimMeshLink(
+        appScope: CoroutineScope,
+        keys: LoraKeyRepository,
+        directory: LoraContactDirectory
+    ): com.ramka.network.mesh.SimMeshLink = com.ramka.network.mesh.SimMeshLink(appScope).also { sim ->
+        // dev: симулятор играет вторую сторону любой LoRa-пары (ключи берёт из хранилища), поэтому эхо не зависит от перезапусков
+        sim.pairingResolver = { nodeId ->
+            directory.contacts().firstOrNull { it.nodeId == nodeId }?.let { keys.counterpartCipherFor(it.localId) }
+        }
+    }
 
     @Provides
     @Singleton
@@ -210,7 +219,6 @@ object AppModule {
         directory: LoraContactDirectory
     ) = MeshtasticTransportRepository(radio, keys, directory)
 
-    /** Прогноз канала для чата: локальная сеть, затем LoRa. Отправкой не управляет. */
     @Provides
     @Singleton
     fun provideLoraPairingService(
@@ -221,6 +229,7 @@ object AppModule {
         sim: com.ramka.network.mesh.SimMeshLink
     ) = com.ramka.app.lora.LoraPairingService(keys, directory, transport, radio, sim)
 
+    /** Прогноз канала для чата: локальная сеть, затем LoRa. Отправкой не управляет. */
     @Provides
     @Singleton
     fun provideChannelSelector(localNetwork: LocalNetworkDetector, lora: MeshtasticTransportRepository): ChannelSelector = ChannelSelector(

@@ -80,6 +80,19 @@ class LoraKeyRepository(
         return cipher
     }
 
+    /**
+     * Шифр СОБЕСЕДНИКА (обратная роль) для контакта. Только для dev-симулятора ([com.ramka.network.mesh.SimMeshLink]): он играет вторую
+     * сторону пары и должен уметь открывать наши кадры и отвечать своими. В рабочем коде не используется. Вызывающий делает [LoraCipher.wipe].
+     */
+    fun counterpartCipherFor(contactId: String): LoraCipher? {
+        val value = store.getBytes(CONTACT_PREFIX + contactId)?.takeIf { it.size == 1 + LoraKeys.SECRET_SIZE } ?: return null
+        val ourRole = if (value[0].toInt() == 0) LoraRole.INITIATOR else LoraRole.RESPONDER
+        val theirs = if (ourRole == LoraRole.INITIATOR) LoraRole.RESPONDER else LoraRole.INITIATOR
+        val cipher = LoraCipher(value.copyOfRange(1, value.size), theirs)
+        value.fill(0)
+        return cipher
+    }
+
     /** Идентификатор пары для ожидающего приглашения (см. [LoraKeys.deriveIdentity]); null — приглашения нет. */
     fun pendingIdentity(inviteId: String): ByteArray? {
         val secret = store.getBytes(PENDING_PREFIX + inviteId)?.takeIf { it.size == LoraKeys.SECRET_SIZE } ?: return null
