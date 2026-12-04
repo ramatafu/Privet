@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,6 +65,7 @@ private val MorrowindGold = Color(0xFFD4AF37)
 fun ContactsScreen(
     onOpenChat: (String) -> Unit,
     onAddContact: () -> Unit,
+    onCreateGroup: () -> Unit = {},
     onOpenSettings: () -> Unit,
     viewModel: ContactsViewModel = hiltViewModel(),
     panicViewModel: PanicViewModel = hiltViewModel(),
@@ -71,6 +74,7 @@ fun ContactsScreen(
     val contacts by viewModel.contacts.collectAsState()
     val activeChannels by viewModel.activeChannels.collectAsState()
 
+    var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var menuContactId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameContactId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteContactId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -129,6 +133,14 @@ fun ContactsScreen(
         }
     }
 
+    if (showAddSheet) {
+        AddSheet(
+            onDismiss = { showAddSheet = false },
+            onAddContact = { showAddSheet = false; onAddContact() },
+            onCreateGroup = { showAddSheet = false; onCreateGroup() }
+        )
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -155,8 +167,8 @@ fun ContactsScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddContact, containerColor = RamkaAccent) {
-                Icon(Icons.Filled.Add, contentDescription = "Добавить контакт")
+            FloatingActionButton(onClick = { showAddSheet = true }, containerColor = RamkaAccent) {
+                Icon(Icons.Filled.Add, contentDescription = "Добавить")
             }
         }
     ) { padding ->
@@ -352,6 +364,23 @@ private fun UnreadBadge(count: Int) {
             color = Color.Black,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
+    }
+}
+
+/** Меню FAB «+»: добавить контакт по QR или создать группу. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddSheet(onDismiss: () -> Unit, onAddContact: () -> Unit, onCreateGroup: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+            ContactActionRow(Icons.Filled.QrCode, "Добавить контакт (QR)", onAddContact)
+            ContactActionRow(Icons.Filled.Group, "Создать группу", onCreateGroup)
+        }
     }
 }
 
