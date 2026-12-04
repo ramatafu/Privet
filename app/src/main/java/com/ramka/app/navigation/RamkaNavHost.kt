@@ -8,6 +8,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ramka.app.BuildConfig
 import com.ramka.app.ui.about.AboutScreen
+import com.ramka.app.ui.groups.GroupCreateScreen
+import com.ramka.app.ui.groups.GroupScreen
 import com.ramka.app.ui.radio.RadioScreen
 import com.ramka.app.ui.chat.ChatScreen
 import com.ramka.app.ui.contacts.ContactsScreen
@@ -22,9 +24,12 @@ object Routes {
     const val SETTINGS = "settings"
     const val GENERAL_SETTINGS = "general_settings"
     const val ABOUT = "about"
+    const val GROUP_CREATE = "group_create"
+    const val GROUP = "group/{groupId}"
     const val RADIO = "radio" // только debug-сборка
 
     fun chat(contactId: String) = "chat/$contactId"
+    fun group(groupId: String) = "group/$groupId"
 
 }
 
@@ -37,6 +42,8 @@ fun RamkaNavHost() {
             ContactsScreen(
                 onOpenChat = { contactId -> navController.navigate(Routes.chat(contactId)) },
                 onAddContact = { navController.navigate(Routes.QR) },
+                onCreateGroup = { navController.navigate(Routes.GROUP_CREATE) },
+                onOpenGroup = { id -> navController.navigate(Routes.group(id)) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) }
             )
         }
@@ -49,6 +56,15 @@ fun RamkaNavHost() {
                 contactId = contactId,
                 onBack = { navController.popBackStack() }
             )
+        }
+        composable(Routes.GROUP_CREATE) {
+            GroupCreateScreen(
+                onBack = { navController.popBackStack() },
+                onCreated = { id -> navController.navigate(Routes.group(id)) { popUpTo(Routes.GROUP_CREATE) { inclusive = true } } }
+            )
+        }
+        composable(Routes.GROUP, arguments = listOf(navArgument("groupId") { type = NavType.StringType })) {
+            GroupScreen(onBack = { navController.popBackStack() })
         }
         composable(Routes.QR) {
             QrScreen(onDone = { navController.popBackStack() })

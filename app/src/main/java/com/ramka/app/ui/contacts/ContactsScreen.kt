@@ -66,11 +66,14 @@ fun ContactsScreen(
     onOpenChat: (String) -> Unit,
     onAddContact: () -> Unit,
     onCreateGroup: () -> Unit = {},
+    onOpenGroup: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
     viewModel: ContactsViewModel = hiltViewModel(),
     panicViewModel: PanicViewModel = hiltViewModel(),
-    connectionViewModel: ConnectionIndicatorViewModel = hiltViewModel()
+    connectionViewModel: ConnectionIndicatorViewModel = hiltViewModel(),
+    groupListViewModel: com.ramka.app.ui.groups.GroupListViewModel = hiltViewModel()
 ) {
+    val groups by groupListViewModel.groups.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
     val activeChannels by viewModel.activeChannels.collectAsState()
 
@@ -197,6 +200,19 @@ fun ContactsScreen(
                 EmptyContactsState(Modifier.weight(1f))
             } else {
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    items(groups, key = { "group_" + it.groupId }) { group ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onOpenGroup(group.groupId) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ContactAvatar(alias = group.name, photoUri = null, size = 48.dp, isSelf = false)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(group.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Группа · ${group.members.size} уч.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
                     items(contacts, key = { it.localId }) { contact ->
                         ContactRow(
                             contact = contact,
