@@ -17,11 +17,13 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 private const val LAN_PORT = 48765
+private const val LORA_OWN_NAME = "Privet"
 
 @HiltViewModel
 class QrViewModel @Inject constructor(
     private val keyManager: KeyManager,
-    private val contactRepository: ContactRepository
+    private val contactRepository: ContactRepository,
+    private val loraPairing: com.ramka.app.lora.LoraPairingService
 ) : ViewModel() {
 
     private val addContactUseCase = AddContactUseCase(contactRepository)
@@ -35,6 +37,18 @@ class QrViewModel @Inject constructor(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _loraInviteText = MutableStateFlow<String?>(null)
+    val loraInviteText: StateFlow<String?> = _loraInviteText.asStateFlow()
+
+    private val _loraAdded = MutableStateFlow(false)
+    val loraAdded: StateFlow<Boolean> = _loraAdded.asStateFlow()
+
+    /** QR для LoRa-пары (nodeId своей ноды + секрет). Нужна подключённая нода: nodeId берётся из её состояния. */
+    fun generateLoraInvite() {
+        val text = loraPairing.createInviteText(LORA_OWN_NAME)
+        if (text == null) _error.value = "LoRa-нода не подключена" else _loraInviteText.value = text
+    }
+
     fun generateMyInvite() {
         val identity = keyManager.getOrCreateIdentity()
         val host = LanAddressUtil.getLocalIpv4Address()
@@ -43,6 +57,15 @@ class QrViewModel @Inject constructor(
 
     /** Вызывается сканером после успешного распознавания QR. */
     fun onQrScanned(qrText: String) {
+        if (com.ramka.domain.lora.LoraInvite.decode(qrText) != null) { // LoRa-приглашение: контакт создаётся сразу, подлинность даёт секрет
+            viewModelScope.launch {
+                when (val r = loraPairing.acceptInvite(qrText, LORA_OWN_NAME)) {
+                    is com.ramka.app.lora.PairResult.Ok -> _loraAdded.value = true
+                    com.ramka.app.lora.PairResult.Invalid -> _error.value = "Не удалось распознать приглашение"
+                }
+            }
+            return
+        }
         val invite = runCatching { InviteCodec.parse(qrText) }.getOrNull()
         if (invite == null) {
             _error.value = "Не удалось распознать приглашение"

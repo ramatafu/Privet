@@ -46,6 +46,9 @@ fun QrScreen(onDone: () -> Unit, viewModel: QrViewModel = hiltViewModel()) {
     val myInvite by viewModel.myInviteText.collectAsState()
     val pendingVerification by viewModel.pendingVerification.collectAsState()
     val error by viewModel.error.collectAsState()
+    val loraInvite by viewModel.loraInviteText.collectAsState()
+    val loraAdded by viewModel.loraAdded.collectAsState()
+    LaunchedEffect(loraAdded) { if (loraAdded) onDone() }
 
     val context = LocalContext.current
     var cameraPermissionState by remember { mutableStateOf(CameraPermissionUiState.NONE) }
@@ -112,6 +115,17 @@ fun QrScreen(onDone: () -> Unit, viewModel: QrViewModel = hiltViewModel()) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = viewModel::generateLoraInvite) { Text("Показать LoRa-QR") }
+                    loraInvite?.let {
+                        Spacer(Modifier.height(12.dp))
+                        QrCodeImage(it)
+                        Text(
+                            "LoRa-приглашение: сканируйте им, когда нода подключена. Содержит общий секрет — показывайте только тому, кого добавляете.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                 }
                 cameraPermissionState == CameraPermissionUiState.DENIED -> {
                     CameraPermissionExplanation(
