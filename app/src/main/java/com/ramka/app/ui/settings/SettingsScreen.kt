@@ -27,7 +27,8 @@ import androidx.compose.ui.unit.dp
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenGeneral: () -> Unit,
-    onOpenAbout: () -> Unit
+    onOpenAbout: () -> Unit,
+    onOpenRadio: (() -> Unit)? = null
 ) {
     Scaffold(
         topBar = {
@@ -51,6 +52,7 @@ fun SettingsScreen(
         ) {
             NavCapsule("Общие настройки", onOpenGeneral)
             NavCapsule("О приложении", onOpenAbout)
+            if (com.ramka.app.BuildConfig.DEBUG && onOpenRadio != null) NavCapsule("Радио (dev)", onOpenRadio)
         }
     }
 }

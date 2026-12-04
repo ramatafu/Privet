@@ -1,5 +1,8 @@
 package com.ramka.network.mesh
 
+import com.ramka.crypto.lora.LoraCipher
+import com.ramka.crypto.lora.LoraRole
+import com.ramka.domain.lora.LoraEnvelope
 import com.ramka.domain.lora.MeshNodeId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -12,6 +15,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /** Симулированная соседняя нода: попадает в выгрузку NodeDB и может «говорить» через [SimMeshLink.injectFrom]. */
 class SimNode(val num: Int, val longName: String, val shortName: String) {
@@ -28,6 +32,10 @@ class SimNode(val num: Int, val longName: String, val shortName: String) {
  *    тот же payload возвращается как пакет ОТ адресата (`from = to`). Так работает любой nodeId из QR, а не только узлы [peers];
  *    для широковещательного адреса эхо приходит от первого из [peers];
  *  - `disconnect` → связь падает (`connected = false`); `heartbeat` игнорируется.
+ *
+ * Если для адресата зарегистрирована пара ([registerPairing]), эхо — «настоящий собеседник»: кадр открывается ключом пары и запечатывается
+ * обратно своей ролью, поэтому приложение расшифровывает его (кадры «чужой ролью» иначе не открываются: ключи направлений разные).
+ * Без пары эхо — те же байты (годится для проверки транспорта, но приложение его не расшифрует).
  *
  * Связь изначально разорвана: [connect] поднимает её, [disconnectLink] роняет. Сервисные сообщения [injectFrom] — «нода X что-то сказала».
  * Никакой сети и никакого железа класс не использует.
@@ -50,6 +58,28 @@ class SimMeshLink(
     override val fromRadio: Flow<ByteArray> = flow { emitAll(rx.receiveAsFlow()) } // канал берётся в момент подписки: после connect() он новый
 
     val ownNodeId: String get() = MeshNodeId.format(ownNodeNum)
+
+    /** Пары, известные симулированным нодам: nodeId (номер) → шифр с ролью СИМУЛЯТОРА. */
+    private val pairings = ConcurrentHashMap<Int, LoraCipher>()
+
+    /** Симулятор выступает собеседником на ноде [nodeId] с секретом [secret]; [simRole] — роль СИМУЛЯТОРА в паре (у приложения — обратная). */
+    fun registerPairing(nodeId: String, secret: ByteArray, simRole: LoraRole) {
+        val num = MeshNodeId.parse(nodeId) ?: return
+        pairings.put(num, LoraCipher(secret, simRole))?.wipe()
+    }
+
+    /**
+     * Симулированная нода (первая из [peers]) «сканирует» наш QR: запоминает пару в роли RESPONDER и шлёт «привет» с собственным nodeId и [name].
+     * Приложение-инициатор получит кадр, создаст контакт и закрепит секрет (путь `acceptHelloFromPending`). Нужна установленная связь.
+     */
+    fun simScansInvite(secret: ByteArray, name: String) {
+        val peer = peers.firstOrNull() ?: return
+        registerPairing(peer.nodeId, secret, LoraRole.RESPONDER)
+        val hello = LoraEnvelope().encodeHello(peer.nodeId, name)
+        val cipher = pairings[peer.num] ?: return
+        val sealed = synchronized(cipher) { cipher.seal(hello.type, hello.inner, 0) }
+        injectFrom(peer.num, sealed)
+    }
 
     /** Поднимает «соединение» (клиент сам начнёт рукопожатие). Новый канал: хвост прошлого сеанса не просачивается. */
     fun connect() {
@@ -123,7 +153,11 @@ class SimMeshLink(
 
         if (echo && port == echoPort) {
             val from = if (to == MESH_BROADCAST_NUM) peers.firstOrNull()?.num ?: return else to
-            val frame = framePacket(from, ownNodeNum, port, payload)
+            val pairing = pairings[from]
+            val outPayload = if (pairing != null) {
+                synchronized(pairing) { pairing.open(payload)?.let { pairing.seal(it.type, it.plaintext, it.epoch) } } ?: return
+            } else payload
+            val frame = framePacket(from, ownNodeNum, port, outPayload)
             val channel = rx // эхо адресовано тому сеансу, в котором отправлено
             scope.launch {
                 delay(echoDelayMs)

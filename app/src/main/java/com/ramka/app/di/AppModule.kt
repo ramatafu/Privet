@@ -7,7 +7,6 @@ import com.ramka.app.network.LocalNetworkDetector
 import com.ramka.app.connection.NetworkKindMonitor
 import com.ramka.crypto.keys.KeyManager
 import com.ramka.crypto.lora.LoraKeyRepository
-import com.ramka.app.mesh.UnavailableMeshLink
 import com.ramka.network.mesh.MeshLink
 import com.ramka.network.mesh.MeshtasticClient
 import com.ramka.data.repository.LoraContactDirectoryImpl
@@ -167,13 +166,27 @@ object AppModule {
     /** Связь с нодой на уровне ToRadio/FromRadio. Пока BLE нет (этап L5), соединения нет; заменяется на BLE-реализацию одной строкой. */
     @Provides
     @Singleton
-    fun provideMeshLink(): MeshLink = UnavailableMeshLink()
+    fun provideSimMeshLink(appScope: CoroutineScope): com.ramka.network.mesh.SimMeshLink = com.ramka.network.mesh.SimMeshLink(appScope)
+
+    @Provides
+    @Singleton
+    fun provideSwitchableMeshLink(appScope: CoroutineScope, sim: com.ramka.network.mesh.SimMeshLink) =
+        com.ramka.app.mesh.SwitchableMeshLink(appScope, sim)
+
+    /** Источник связи с нодой. Режим по умолчанию — LAN (радио не подключено); `BleMeshLink` (L5) встанет в [com.ramka.app.mesh.SwitchableMeshLink]. */
+    @Provides
+    @Singleton
+    fun provideMeshLink(switchable: com.ramka.app.mesh.SwitchableMeshLink): MeshLink = switchable
 
     /** Клиент Meshtastic: рукопожатие, отправка, приём. Запускается сразу и следит за [MeshLink.connected]. */
     @Provides
     @Singleton
-    fun provideRadioTransport(link: MeshLink, appScope: CoroutineScope): RadioTransport =
+    fun provideMeshtasticClient(link: MeshLink, appScope: CoroutineScope): MeshtasticClient =
         MeshtasticClient(link, appScope).also { it.start() }
+
+    @Provides
+    @Singleton
+    fun provideRadioTransport(client: MeshtasticClient): RadioTransport = client
 
     @Provides
     @Singleton
@@ -189,6 +202,16 @@ object AppModule {
     ) = MeshtasticTransportRepository(radio, keys, directory)
 
     /** Прогноз канала для чата: локальная сеть, затем LoRa. Отправкой не управляет. */
+    @Provides
+    @Singleton
+    fun provideLoraPairingService(
+        keys: LoraKeyRepository,
+        directory: LoraContactDirectory,
+        transport: MeshtasticTransportRepository,
+        radio: RadioTransport,
+        sim: com.ramka.network.mesh.SimMeshLink
+    ) = com.ramka.app.lora.LoraPairingService(keys, directory, transport, radio, sim)
+
     @Provides
     @Singleton
     fun provideChannelSelector(localNetwork: LocalNetworkDetector, lora: MeshtasticTransportRepository): ChannelSelector = ChannelSelector(

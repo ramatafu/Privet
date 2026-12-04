@@ -161,7 +161,7 @@ private fun CameraPermissionExplanation(message: String, actionLabel: String, on
 }
 
 @Composable
-private fun QrCodeImage(text: String) {
+internal fun QrCodeImage(text: String) {
     val bitmap = remember(text) {
         val writer = QRCodeWriter()
         val matrix = writer.encode(text, BarcodeFormat.QR_CODE, 512, 512)

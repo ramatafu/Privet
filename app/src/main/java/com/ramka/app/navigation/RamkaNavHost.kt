@@ -6,7 +6,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.ramka.app.BuildConfig
 import com.ramka.app.ui.about.AboutScreen
+import com.ramka.app.ui.radio.RadioScreen
 import com.ramka.app.ui.chat.ChatScreen
 import com.ramka.app.ui.contacts.ContactsScreen
 import com.ramka.app.ui.qr.QrScreen
@@ -20,6 +22,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val GENERAL_SETTINGS = "general_settings"
     const val ABOUT = "about"
+    const val RADIO = "radio" // только debug-сборка
 
     fun chat(contactId: String) = "chat/$contactId"
 
@@ -56,12 +59,17 @@ fun RamkaNavHost() {
             SettingsScreen(
                 onBack = { navController.popBackStack() },
                 onOpenGeneral = { navController.navigate(Routes.GENERAL_SETTINGS) },
-                onOpenAbout = { navController.navigate(Routes.ABOUT) }
+                onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                onOpenRadio = if (BuildConfig.DEBUG) ({ navController.navigate(Routes.RADIO) }) else null
             )
         }
 
         composable(Routes.GENERAL_SETTINGS) {
             GeneralSettingsScreen(onBack = { navController.popBackStack() })
+        }
+
+        if (BuildConfig.DEBUG) {
+            composable(Routes.RADIO) { RadioScreen(onBack = { navController.popBackStack() }) }
         }
 
         composable(Routes.ABOUT) {
