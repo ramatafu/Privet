@@ -34,6 +34,9 @@ class SwitchableMeshLink(scope: CoroutineScope, val sim: SimMeshLink) : MeshLink
     /** `false`, если режим недоступен (MESHTASTIC до L5): режим не меняется. */
     fun setMode(mode: RadioMode): Boolean {
         if (mode == RadioMode.MESHTASTIC) return false
+        // Повторный выбор того же режима — не-операция. Иначе sim.connect() закрывал канал, который читает клиент, а `connected`
+        // оставался true (StateFlow не эмитит то же значение): сессия клиента завершалась и больше не стартовала (состояние «не подключено»).
+        if (mode == _mode.value) return true
         if (mode == RadioMode.SIM_MESH) sim.connect() else sim.disconnectLink()
         _mode.value = mode
         return true
