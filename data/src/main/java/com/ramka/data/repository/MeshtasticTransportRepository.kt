@@ -148,7 +148,14 @@ class MeshtasticTransportRepository(
                 ?.let { envelope.assemble(it) }
                 ?.let { contact.publicKey to it.encode() }
             is LoraDecoded.Hello -> {
-                if (decoded.nodeId != contact.nodeId) directory.bindNode(contact.localId, decoded.nodeId)
+                // «Привет» с nodeId НАШЕЙ ноды — это эхо нашего же «привета» (или повтор записанного кадра): собеседник не может
+                // жить на нашей ноде. Привязка к ней перенаправила бы все исходящие сообщения контакту самим себе.
+                val ownNodeId = (radio.state.value as? RadioState.Ready)?.ownNodeId
+                if (decoded.nodeId == ownNodeId) {
+                    note("LoRa: «привет» с nodeId нашей же ноды проигнорирован")
+                } else if (decoded.nodeId != contact.nodeId) {
+                    directory.bindNode(contact.localId, decoded.nodeId)
+                }
                 null
             }
             null -> null
