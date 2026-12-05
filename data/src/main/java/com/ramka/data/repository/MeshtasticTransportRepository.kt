@@ -19,6 +19,8 @@ import com.ramka.domain.repository.TransportRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.mapNotNull
 
 /**
@@ -47,11 +49,21 @@ class MeshtasticTransportRepository(
     private val log: (String) -> Unit = {}
 ) : TransportRepository {
 
+    private val _diagnostics = MutableSharedFlow<String>(extraBufferCapacity = 64)
+
+    /** Ход обработки кадров (без содержимого сообщений и имён): для журнала dev-экрана «Радио». Дублируется в [log]. */
+    val diagnostics: SharedFlow<String> = _diagnostics
+
+    private fun note(text: String) {
+        _diagnostics.tryEmit(text)
+        log(text)
+    }
+
     override suspend fun sendEncryptedPacket(contact: Contact, packet: ByteArray): Boolean {
         val frames = when (val encoded = envelope.encode(packet)) {
             is LoraEncodeResult.Ok -> encoded.frames
-            is LoraEncodeResult.Unsupported -> { log("LoRa: пакет не передаётся (${encoded.reason})"); return false }
-            is LoraEncodeResult.TooLong -> { log("LoRa: текст ${encoded.textBytes} Б длиннее лимита ${encoded.maxTextBytes} Б"); return false }
+            is LoraEncodeResult.Unsupported -> { note("LoRa: пакет не передаётся (${encoded.reason})"); return false }
+            is LoraEncodeResult.TooLong -> { note("LoRa: текст ${encoded.textBytes} Б длиннее лимита ${encoded.maxTextBytes} Б"); return false }
         }
         return sendFrames(contact, frames)
     }
@@ -70,20 +82,22 @@ class MeshtasticTransportRepository(
         radio.state.value is RadioState.Ready && contact.nodeId != null && keys.hasPairing(contact.localId)
 
     private suspend fun sendFrames(contact: Contact, frames: List<InnerFrame>): Boolean {
-        val nodeId = contact.nodeId ?: return false
-        if (radio.state.value !is RadioState.Ready) return false
-        val cipher = keys.cipherFor(contact.localId) ?: return false
+        val nodeId = contact.nodeId ?: run { note("LoRa: отправка невозможна — у контакта нет nodeId"); return false }
+        if (radio.state.value !is RadioState.Ready) { note("LoRa: отправка невозможна — нода не подключена"); return false }
+        val cipher = keys.cipherFor(contact.localId) ?: run { note("LoRa: отправка невозможна — нет ключа пары"); return false }
         try {
             frames.forEachIndexed { i, frame ->
                 if (i > 0 && interFrameDelayMs > 0) delay(interFrameDelayMs)
                 val sealed = cipher.seal(frame.type, frame.inner, EPOCH)
-                if (radio.send(nodeId, sealed) !is RadioSendResult.Accepted) return false
+                val result = radio.send(nodeId, sealed)
+                if (result !is RadioSendResult.Accepted) { note("LoRa: нода не приняла кадр (${result::class.simpleName})"); return false }
             }
+            note("LoRa: отправлено кадров: ${frames.size}")
             return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log("LoRa: ошибка отправки: ${e.javaClass.simpleName}")
+            note("LoRa: ошибка отправки: ${e.javaClass.simpleName}")
             return false
         } finally {
             cipher.wipe()
@@ -97,14 +111,15 @@ class MeshtasticTransportRepository(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log("LoRa: ошибка разбора входящего кадра: ${e.javaClass.simpleName}")
+                note("LoRa: ошибка разбора входящего кадра: ${e.javaClass.simpleName}")
                 null
             }
         }
 
     private suspend fun handle(packet: RadioPacket): Pair<ByteArray, ByteArray>? {
         val frame = packet.payload
-        if (frame.size < LoraFrame.OVERHEAD) return null
+        note("LoRa: принят кадр от ${packet.fromNodeId}, ${frame.size} Б")
+        if (frame.size < LoraFrame.OVERHEAD) { note("LoRa: кадр короче минимального — отброшен"); return null }
         val nonce = frame.copyOfRange(LoraFrame.HEADER_SIZE, LoraFrame.HEADER_SIZE + LoraFrame.NONCE_SIZE)
 
         val candidates = directory.contacts().filter { keys.hasPairing(it.localId) }
@@ -113,10 +128,12 @@ class MeshtasticTransportRepository(
             val cipher = keys.cipherFor(contact.localId) ?: continue
             val opened = try { cipher.open(frame) } finally { cipher.wipe() }
             if (opened == null) continue
+            note("LoRa: кадр открыт ключом существующей пары")
             // Дубль (ретрансляция Meshtastic) отбрасываем только ПОСЛЕ проверки тега: подделка не может «занять» чужой nonce.
             if (!recentFrames.markSeen(contact.localId, nonce)) return null
             return deliver(contact, opened.type, opened.plaintext)
         }
+        note("LoRa: ни одна из пар (${candidates.size}) кадр не открыла; проверяю ожидающие приглашения (${keys.pendingIds().size})")
         return acceptHelloFromPending(frame, nonce)
     }
 
@@ -135,13 +152,14 @@ class MeshtasticTransportRepository(
 
     /** Первый кадр от собеседника, отсканировавшего наш QR: создаём контакт и закрепляем секрет за ним. */
     private suspend fun acceptHelloFromPending(frame: ByteArray, nonce: ByteArray): Pair<ByteArray, ByteArray>? {
-        val match = keys.openFromPending(frame) ?: return null
-        if (!recentFrames.markSeen("pending:" + match.inviteId, nonce)) return null
-        val hello = envelope.decode(match.opened.type, match.opened.plaintext) as? LoraDecoded.Hello ?: return null
-        val identity = keys.pendingIdentity(match.inviteId) ?: return null
+        val match = keys.openFromPending(frame) ?: run { note("LoRa: ожидающие приглашения кадр не открыли (чужой кадр или приглашение уже использовано)"); return null }
+        if (!recentFrames.markSeen("pending:" + match.inviteId, nonce)) { note("LoRa: повтор уже принятого «привет» — отброшен"); return null }
+        val hello = envelope.decode(match.opened.type, match.opened.plaintext) as? LoraDecoded.Hello ?: run { note("LoRa: кадр открыт, но это не «привет»"); return null }
+        val identity = keys.pendingIdentity(match.inviteId) ?: run { note("LoRa: нет идентификатора ожидающего приглашения"); return null }
         try {
             val contact = directory.createContactFromHello(hello.name, hello.nodeId, identity)
             keys.promotePending(match.inviteId, contact.localId)
+            note("LoRa: «привет» принят — контакт создан")
         } finally {
             identity.fill(0)
         }

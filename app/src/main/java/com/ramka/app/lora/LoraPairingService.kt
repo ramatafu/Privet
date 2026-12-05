@@ -63,6 +63,24 @@ class LoraPairingService(
         }
     }
 
+    /** Ход обработки LoRa-кадров транспортом — для журнала dev-экрана. */
+    val diagnostics get() = transport.diagnostics
+
+    /**
+     * То же, что [simScans], но ждёт результата: `true`, если после «привета» в списке появился новый контакт (до [timeoutMs]),
+     * `false` — «привет» ушёл, а контакта нет; `null` — QR не разобран.
+     */
+    suspend fun simScansAndWait(inviteText: String, timeoutMs: Long = 3_000): Boolean? {
+        val before = directory.contacts().size
+        if (!simScans(inviteText)) return null
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (directory.contacts().size > before) return true
+            kotlinx.coroutines.delay(100)
+        }
+        return false
+    }
+
     /** dev: симулированная нода «сканирует» QR, показанный [createInviteText], и шлёт «привет» (полный путь инициатора). */
     fun simScans(inviteText: String): Boolean {
         val invite = LoraInvite.decode(inviteText) ?: return false

@@ -38,6 +38,7 @@ class RadioViewModel @Inject constructor(
     init {
         // События «ноды»: принятые пакеты, эхо и причины, по которым эха нет. Живут, пока открыт экран; текст без содержимого сообщений.
         viewModelScope.launch { link.sim.events.collect { say(it) } }
+        viewModelScope.launch { pairing.diagnostics.collect { say(it) } }
         viewModelScope.launch {
             radioState.collect { s ->
                 say(
@@ -80,7 +81,13 @@ class RadioViewModel @Inject constructor(
 
     fun simScansMyQr() {
         val text = _inviteText.value ?: run { say("Сначала «Показать QR»"); return }
-        say(if (pairing.simScans(text)) "Sim отсканировал QR и шлёт привет" else "Не удалось (нет связи?)")
+        viewModelScope.launch {
+            when (pairing.simScansAndWait(text)) {
+                true -> say("Контакт создан (появился после «привет»)")
+                false -> say("«Привет» отправлен, но контакт НЕ появился за 3 с — см. строки «sim:» и «LoRa:» выше")
+                null -> say("QR не разобран")
+            }
+        }
     }
 
     private companion object { const val OWN_NAME = "Privet" }

@@ -113,7 +113,9 @@ class SimMeshLink(
 
     /** Пакет PRIVATE_APP «из эфира» от ноды [fromNum] нашей ноде; для проверки приёма без отправки. */
     fun injectFrom(fromNum: Int, payload: ByteArray, port: Int = echoPort) {
-        if (_connected.value) rx.trySend(framePacket(fromNum, ownNodeNum, port, payload))
+        if (!_connected.value) { event("sim: связь разорвана — пакет от ${MeshNodeId.format(fromNum)} не отправлен"); return }
+        rx.trySend(framePacket(fromNum, ownNodeNum, port, payload))
+        event("sim: → пакет от ${MeshNodeId.format(fromNum)} нашей ноде, ${payload.size} Б")
     }
 
     override suspend fun write(toRadio: ByteArray): Boolean {
