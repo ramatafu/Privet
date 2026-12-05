@@ -327,6 +327,21 @@ object AppModule {
         transportRepository: TransportRepository
     ): AttemptDeliveryUseCase = AttemptDeliveryUseCase(contactRepository, transportRepository)
 
+    /** LoRa-контакт (есть nodeId, нет LAN-адреса): ограниченные повторы 3 × 5 с, затем FAILED; остальные — прежний backoff. */
+    @Provides
+    @Singleton
+    fun provideOutboxPolicyResolver(contactRepository: ContactRepository): com.ramka.domain.model.OutboxPolicyResolver =
+        com.ramka.domain.model.OutboxPolicyResolver { contactId ->
+            val contact = contactRepository.getContact(contactId)
+            if (contact != null && contact.nodeId != null && contact.lastKnownAddress == null) com.ramka.domain.model.OutboxPolicy.Limited()
+            else com.ramka.domain.model.OutboxPolicy.Backoff
+        }
+
+    @Provides
+    @Singleton
+    fun provideRetryMessageUseCase(messageRepository: MessageRepository, outboxRepository: OutboxRepository) =
+        com.ramka.domain.usecase.RetryMessageUseCase(messageRepository, outboxRepository)
+
     // Singleton: у ProcessOutboxUseCase есть состояние (inFlight), общее для приложения, sweep-воркера и триггеров.
     @Provides
     @Singleton
@@ -334,8 +349,22 @@ object AppModule {
         outboxRepository: OutboxRepository,
         messageRepository: MessageRepository,
         attemptDelivery: AttemptDeliveryUseCase,
-        jitter: Jitter
-    ): ProcessOutboxUseCase = ProcessOutboxUseCase(outboxRepository, messageRepository, attemptDelivery, jitter)
+        jitter: Jitter,
+        policyResolver: com.ramka.domain.model.OutboxPolicyResolver,
+        loraTransport: MeshtasticTransportRepository
+    ): ProcessOutboxUseCase = ProcessOutboxUseCase(
+        outboxRepository, messageRepository, attemptDelivery, jitter, policyResolver
+    ) { loraTransport.lastFailureReason }
+
+    @Provides
+    @Singleton
+    fun provideLoraOutboxPump(
+        outboxRepository: OutboxRepository,
+        processOutbox: ProcessOutboxUseCase,
+        policyResolver: com.ramka.domain.model.OutboxPolicyResolver
+    ) = com.ramka.app.outbox.LoraOutboxPump(outboxRepository, processOutbox) { contactId ->
+        policyResolver.policyFor(contactId) is com.ramka.domain.model.OutboxPolicy.Limited
+    }
 
     /** Живой прогресс передач файлов (этап 6.4): один на всё приложение — его читают и отправитель, и UI. */
     @Provides

@@ -56,6 +56,12 @@ class MeshtasticTransportRepository(
     /** Ход обработки кадров (без содержимого сообщений и имён): для журнала dev-экрана «Радио». Дублируется в [log]. */
     val diagnostics: SharedFlow<String> = _diagnostics
 
+    /** Причина последней неудачной отправки (для `lastError` в Outbox); `null`, если последняя отправка удалась. */
+    @Volatile var lastFailureReason: String? = null
+        private set
+
+    private fun fail(reason: String) { lastFailureReason = reason; note("LoRa: $reason") }
+
     private fun note(text: String) {
         _diagnostics.tryEmit(text)
         log(text)
@@ -74,10 +80,11 @@ class MeshtasticTransportRepository(
     }
 
     override suspend fun sendEncryptedPacket(contact: Contact, packet: ByteArray): Boolean {
+        lastFailureReason = null
         val frames = when (val encoded = envelope.encode(packet)) {
             is LoraEncodeResult.Ok -> encoded.frames
-            is LoraEncodeResult.Unsupported -> { note("LoRa: пакет не передаётся (${encoded.reason})"); return false }
-            is LoraEncodeResult.TooLong -> { note("LoRa: текст ${encoded.textBytes} Б длиннее лимита ${encoded.maxTextBytes} Б"); return false }
+            is LoraEncodeResult.Unsupported -> { fail("пакет не передаётся (${encoded.reason})"); return false }
+            is LoraEncodeResult.TooLong -> { fail("текст ${encoded.textBytes} Б длиннее лимита ${encoded.maxTextBytes} Б"); return false }
         }
         return sendFrames(contact, frames)
     }
@@ -96,15 +103,15 @@ class MeshtasticTransportRepository(
         radio.state.value is RadioState.Ready && contact.nodeId != null && keys.hasPairing(contact.localId)
 
     private suspend fun sendFrames(contact: Contact, frames: List<InnerFrame>): Boolean {
-        val nodeId = contact.nodeId ?: run { note("LoRa: отправка невозможна — у контакта нет nodeId"); return false }
-        if (radio.state.value !is RadioState.Ready) { note("LoRa: отправка невозможна — нода не подключена"); return false }
-        val cipher = keys.cipherFor(contact.localId) ?: run { note("LoRa: отправка невозможна — нет ключа пары"); return false }
+        val nodeId = contact.nodeId ?: run { fail("отправка невозможна — у контакта нет nodeId"); return false }
+        if (radio.state.value !is RadioState.Ready) { fail("отправка невозможна — нода не подключена"); return false }
+        val cipher = keys.cipherFor(contact.localId) ?: run { fail("отправка невозможна — нет ключа пары"); return false }
         try {
             frames.forEachIndexed { i, frame ->
                 if (i > 0 && interFrameDelayMs > 0) delay(interFrameDelayMs)
                 val sealed = cipher.seal(frame.type, frame.inner, EPOCH)
                 val result = radio.send(nodeId, sealed)
-                if (result !is RadioSendResult.Accepted) { note("LoRa: нода не приняла кадр ${i + 1}/${frames.size} (${result::class.simpleName})"); return false }
+                if (result !is RadioSendResult.Accepted) { fail("нода не приняла кадр ${i + 1}/${frames.size} (${result::class.simpleName})"); return false }
                 note("LoRa: кадр ${i + 1}/${frames.size} отправлен")
             }
             note("LoRa: отправлено кадров: ${frames.size}")
@@ -112,7 +119,7 @@ class MeshtasticTransportRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            note("LoRa: ошибка отправки: ${e.javaClass.simpleName}")
+            fail("ошибка отправки: ${e.javaClass.simpleName}")
             return false
         } finally {
             cipher.wipe()

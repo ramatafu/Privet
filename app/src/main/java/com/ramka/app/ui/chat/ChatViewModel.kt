@@ -81,7 +81,10 @@ class ChatViewModel @Inject constructor(
     private val incomingFileStore: AndroidIncomingFileStore,
     private val voicePlayer: VoicePlayer,
     private val channelSelector: ChannelSelector,
-    private val channelTracker: ActiveChannelTracker
+    private val channelTracker: ActiveChannelTracker,
+    private val outboxPolicyResolver: com.ramka.domain.model.OutboxPolicyResolver,
+    private val loraTransport: com.ramka.data.repository.MeshtasticTransportRepository,
+    private val retryMessageUseCase: com.ramka.domain.usecase.RetryMessageUseCase
 ) : ViewModel() {
 
     private companion object {
@@ -90,8 +93,15 @@ class ChatViewModel @Inject constructor(
 
     private val contactId: String = checkNotNull(savedStateHandle["contactId"])
     private val attemptDelivery = AttemptDeliveryUseCase(contactRepository, transportRepository)
-    private val sendMessageUseCase = SendMessageUseCase(contactRepository, messageRepository, outboxRepository, attemptDelivery)
+    private val sendMessageUseCase = SendMessageUseCase(
+        contactRepository, messageRepository, outboxRepository, attemptDelivery, outboxPolicyResolver
+    ) { loraTransport.lastFailureReason }
     private val saveSelfNote = SaveSelfNoteUseCase(messageRepository)
+
+    /** Тап по ✗: вернуть недоставленное сообщение в очередь (статус SENDING, попытки с нуля). */
+    fun retryMessage(messageLocalId: String) {
+        viewModelScope.launch { retryMessageUseCase(messageLocalId) }
+    }
 
     /** «Избранное»: сообщения только сохраняются локально — ни Outbox, ни транспорта, ни передачи файлов. */
     fun isSelfContact(id: String = contactId): Boolean = id == ContactConstants.SELF_CONTACT_ID

@@ -26,6 +26,7 @@ class RamkaApp : Application() {
     @Inject lateinit var incomingMessageProcessor: IncomingMessageProcessor
     /** Нужен только чтобы журнал радио начал собирать события сразу (debug); сам по себе ничего не делает. */
     @Inject lateinit var radioLog: com.ramka.app.lora.RadioLog
+    @Inject lateinit var loraOutboxPump: com.ramka.app.outbox.LoraOutboxPump
     @Inject lateinit var processOutboxUseCase: ProcessOutboxUseCase
     @Inject lateinit var appScope: CoroutineScope
     @Inject lateinit var backgroundDeliveryController: BackgroundDeliveryController
@@ -84,5 +85,7 @@ class RamkaApp : Application() {
         backgroundDeliveryController.applyScheduling()
         connectionRestoredResender.start(appScope)
         appScope.launch { processOutboxUseCase.processDue(System.currentTimeMillis()) }
+        // LoRa: повторы по таймеру в секундах; записи, оставшиеся с прошлого запуска, подхватываются сразу.
+        loraOutboxPump.start(appScope)
     }
 }
