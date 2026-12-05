@@ -2,6 +2,7 @@ package com.ramka.network.mesh
 
 import com.ramka.crypto.lora.LoraCipher
 import com.ramka.crypto.lora.LoraRole
+import com.ramka.domain.lora.LoraDecoded
 import com.ramka.domain.lora.LoraEnvelope
 import com.ramka.domain.lora.MeshNodeId
 import kotlinx.coroutines.CoroutineScope
@@ -176,27 +177,46 @@ class SimMeshLink(
         if (!echo) { event("sim: эхо выключено"); return }
         if (port != echoPort) { event("sim: порт $port не PRIVATE_APP — эхо не делаю"); return }
 
-        val from = if (to == MESH_BROADCAST_NUM) peers.firstOrNull()?.num ?: return else to
+        // Адресат: узел, которому отправили пакет (для broadcast — первый из peers). Ключ пары ищем по нему.
+        val addressed = if (to == MESH_BROADCAST_NUM) peers.firstOrNull()?.num ?: return else to
+        val addressedId = MeshNodeId.format(addressed)
+        // Эхо не может прийти «от нас»: клиент отбрасывает пакеты со своим from как собственные. Если пакет адресован нашей же ноде
+        // (например, у контакта в БД nodeId нашей ноды), отвечает первый симулированный узел.
+        val from = if (addressed == ownNodeNum) peers.firstOrNull()?.num ?: return else addressed
         val fromId = MeshNodeId.format(from)
-        val explicit = pairings[from]
-        val cipher = explicit ?: pairingResolver(fromId)
+
+        val explicit = pairings[addressed]
+        val cipher = explicit ?: pairingResolver(addressedId)
         val outPayload = if (cipher != null) {
-            val sealed = try {
-                synchronized(cipher) { cipher.open(payload)?.let { cipher.seal(it.type, it.plaintext, it.epoch) } }
+            val reply = try {
+                synchronized(cipher) {
+                    val opened = cipher.open(payload)
+                    when {
+                        opened == null -> null
+                        // «Привет» — не сообщение: настоящий собеседник его принимает и не возвращает. Эхо «привета» (с нашим же
+                        // nodeId внутри) перепривязало бы контакт к нашей ноде.
+                        LoraEnvelope().decode(opened.type, opened.plaintext) is LoraDecoded.Hello -> HELLO_ACCEPTED
+                        else -> cipher.seal(opened.type, opened.plaintext, opened.epoch)
+                    }
+                }
             } finally {
                 if (cipher !== explicit) cipher.wipe()
             }
-            if (sealed == null) {
-                event("sim: кадр для $fromId не открылся ключом пары — эхо не отправляю")
+            if (reply == null) {
+                event("sim: кадр для $addressedId не открылся ключом пары — эхо не отправляю")
                 return
             }
-            sealed
+            if (reply === HELLO_ACCEPTED) {
+                event("sim: принят «привет» от приложения (на него эхо не нужно)")
+                return
+            }
+            reply
         } else {
-            event("sim: пары для $fromId нет (контакт не найден по nodeId) — эхо без шифрования, приложение его не прочитает")
+            event("sim: пары для $addressedId нет (контакт не найден по nodeId) — эхо без шифрования, приложение его не прочитает")
             payload
         }
         val frame = framePacket(from, ownNodeNum, port, outPayload)
-        val channel = rx // эхо адресовано тому сеансу, в котором отправлено
+        val channel = rx
         scope.launch {
             delay(echoDelayMs)
             channel.trySend(frame)
@@ -230,6 +250,8 @@ class SimMeshLink(
 
     private var packetCounter = 0x1000
     private fun nextPacketId(): Int = synchronized(this) { ++packetCounter }
+
+    private val HELLO_ACCEPTED = ByteArray(0)
 
     companion object {
         const val DEFAULT_OWN_NODE: Int = 0x51D0A001

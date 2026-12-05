@@ -3,6 +3,7 @@ package com.ramka.network.mesh
 import com.ramka.crypto.lora.LoraCipher
 import com.ramka.crypto.lora.LoraFrame
 import com.ramka.crypto.lora.LoraRole
+import com.ramka.domain.lora.LoraEnvelope
 import com.ramka.domain.lora.RadioSendResult
 import com.ramka.domain.lora.RadioState
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -117,6 +119,31 @@ class SimMeshLinkTest {
         withTimeout(5_000) { client.incoming.first() }
         collector.cancel()
         assertTrue(seen.joinToString("\n"), seen.any { it.contains("пары для !deadbeef нет") })
+        sc.cancel()
+    }
+
+    @Test fun `hello from the app is accepted and never echoed back`() = runBlocking {
+        val (link, client, sc) = setup()
+        link.pairingResolver = { id -> if (id == "!deadbeef") LoraCipher(secret, LoraRole.INITIATOR) else null }
+        link.connect()
+        client.awaitReady()
+        val app = LoraCipher(secret, LoraRole.RESPONDER) // приложение отсканировало QR симулятора
+        val hello = LoraEnvelope().encodeHello(link.ownNodeId, "Privet")
+        assertTrue(client.send("!deadbeef", app.seal(hello.type, hello.inner)) is RadioSendResult.Accepted)
+        assertNull(withTimeoutOrNull(700) { client.incoming.first() }) // эха «привета» нет
+        sc.cancel()
+    }
+
+    @Test fun `packet addressed to our own node is echoed from the first simulated peer`() = runBlocking {
+        val (link, client, sc) = setup()
+        link.pairingResolver = { id -> if (id == link.ownNodeId) LoraCipher(secret, LoraRole.RESPONDER) else null }
+        link.connect()
+        client.awaitReady()
+        val app = LoraCipher(secret, LoraRole.INITIATOR)
+        client.send(link.ownNodeId, app.seal(LoraFrame.TYPE_SINGLE, byteArrayOf(5, 6)))
+        val back = withTimeout(5_000) { client.incoming.first() }
+        assertEquals(link.peers.first().nodeId, back.fromNodeId)
+        assertArrayEquals(byteArrayOf(5, 6), requireNotNull(app.open(back.payload)).plaintext)
         sc.cancel()
     }
 }
