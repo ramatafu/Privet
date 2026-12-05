@@ -13,6 +13,7 @@ import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Schedule
@@ -330,6 +332,7 @@ fun ChatScreen(
                     MessageBubble(
                         message = message,
                         onRetryFile = viewModel::retryFile,
+                        onRetryMessage = viewModel::retryMessage,
                         offlineSignalSent = message.localId in notifiedFiles,
                         isVoicePlaying = voicePlayback.playing && voicePlayback.messageId == message.localId,
                         onToggleVoice = viewModel::toggleVoice,
@@ -432,6 +435,7 @@ fun ChatScreen(
 private fun MessageBubble(
     message: Message,
     onRetryFile: (String) -> Unit,
+    onRetryMessage: (String) -> Unit,
     offlineSignalSent: Boolean,
     isVoicePlaying: Boolean,
     onToggleVoice: (Message, MessageBody.File) -> Unit,
@@ -495,7 +499,11 @@ private fun MessageBubble(
                     // Заметки в «Избранном» никуда не доставляются — галочки статуса там не нужны.
                     if (isOutgoing && message.contactId != ContactConstants.SELF_CONTACT_ID) {
                         Spacer(Modifier.width(4.dp))
-                        StatusTicks(message.status)
+                        // «Повторить» по тапу на ✗ — только для текста: у файлов своя кнопка повтора.
+                        StatusTicks(
+                            status = message.status,
+                            onRetry = if (message.body is MessageBody.Text) ({ onRetryMessage(message.localId) }) else null
+                        )
                     }
                 }
             }
@@ -510,15 +518,32 @@ private fun MessageBubble(
     }
 }
 
+/**
+ * Статус исходящего: часы — ждёт отправки (SENDING), ✓ — ушло (SENT), ✓✓ — доставлено собеседнику (DELIVERED, по настоящему
+ * подтверждению приложения-получателя), ✓✓ акцентом — прочитано, красный ✗ — не удалось (тап — повторить).
+ */
 @Composable
-private fun StatusTicks(status: MessageStatus) {
+private fun StatusTicks(status: MessageStatus, onRetry: (() -> Unit)?) {
     val (icon, color) = when (status) {
-        MessageStatus.SENDING, MessageStatus.SENT, MessageStatus.FAILED ->
-            Icons.Filled.Schedule to MaterialTheme.colorScheme.secondary
-        MessageStatus.DELIVERED -> Icons.Filled.Done to MaterialTheme.colorScheme.secondary
+        MessageStatus.SENDING -> Icons.Filled.Schedule to MaterialTheme.colorScheme.secondary
+        MessageStatus.SENT -> Icons.Filled.Done to MaterialTheme.colorScheme.secondary
+        MessageStatus.DELIVERED -> Icons.Filled.DoneAll to MaterialTheme.colorScheme.secondary
         MessageStatus.READ -> Icons.Filled.DoneAll to RamkaAccent
+        MessageStatus.FAILED -> Icons.Filled.Close to MaterialTheme.colorScheme.error
     }
-    Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+    val description = when (status) {
+        MessageStatus.SENDING -> "Отправляется"
+        MessageStatus.SENT -> "Отправлено"
+        MessageStatus.DELIVERED -> "Доставлено"
+        MessageStatus.READ -> "Прочитано"
+        MessageStatus.FAILED -> "Не удалось отправить. Нажмите, чтобы повторить"
+    }
+    val modifier = if (status == MessageStatus.FAILED && onRetry != null) {
+        Modifier.size(18.dp).clickable(onClick = onRetry) // область нажатия чуть больше значка
+    } else {
+        Modifier.size(14.dp)
+    }
+    Icon(icon, contentDescription = description, tint = color, modifier = modifier)
 }
 
 @Composable
