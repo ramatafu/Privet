@@ -199,6 +199,18 @@ class MeshtasticTransportRepositoryTest {
     }
 
     @Test
+    fun `hello carrying our own node id is ignored and never rebinds the contact`() = runBlocking {
+        val (a, b) = pairedDevices()
+        // Эхо нашего же «привета» (или повтор): внутри nodeId НАШЕЙ ноды A. Контакт Бориса на A должен остаться на nodeB.
+        val echoRadio = FakeRadio(nodeA); echoRadio.peer = a.radio
+        val echoed = MeshtasticTransportRepository(echoRadio, b.keys, b.directory, interFrameDelayMs = 0)
+        assertTrue(echoed.sendHello(b.directory.list[0], "Борис"))
+        assertTrue(a.radio.deliverTo(a.repo).isEmpty())
+        assertEquals(nodeB, a.directory.list[0].nodeId)
+        assertEquals(1, a.directory.list.size)
+    }
+
+    @Test
     fun `garbage and foreign frames are dropped quietly`() = runBlocking {
         val (a, b) = pairedDevices()
         val stranger = Device("!dddddddd")
