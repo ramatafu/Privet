@@ -23,6 +23,10 @@ class OutboxRepositoryImpl(private val dao: OutboxDao) : OutboxRepository {
         dao.recordFailedAttempt(messageLocalId, attemptCount, nextAttemptAtEpochMillis)
     }
 
+    override suspend fun recordFailedAttempt(messageLocalId: String, attemptCount: Int, nextAttemptAtEpochMillis: Long, lastError: String?) {
+        dao.recordFailure(messageLocalId, attemptCount, nextAttemptAtEpochMillis, lastError)
+    }
+
     override suspend fun remove(messageLocalId: String) {
         dao.remove(messageLocalId)
     }
@@ -33,7 +37,8 @@ private fun OutboxEntity.toDomain() = OutboxEntry(
     contactId = contactId,
     attemptCount = attemptCount,
     nextAttemptAtEpochMillis = nextAttemptAtEpochMillis,
-    createdAtEpochMillis = createdAtEpochMillis
+    createdAtEpochMillis = createdAtEpochMillis,
+    lastError = lastError
 )
 
 private fun OutboxEntry.toEntity() = OutboxEntity(
@@ -41,5 +46,6 @@ private fun OutboxEntry.toEntity() = OutboxEntity(
     contactId = contactId,
     attemptCount = attemptCount,
     nextAttemptAtEpochMillis = nextAttemptAtEpochMillis,
-    createdAtEpochMillis = createdAtEpochMillis
+    createdAtEpochMillis = createdAtEpochMillis,
+    lastError = lastError
 )

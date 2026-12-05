@@ -10,7 +10,7 @@ import net.sqlcipher.database.SupportFactory
 
 @Database(
     entities = [ContactEntity::class, MessageEntity::class, OutboxEntity::class, GroupEntity::class, GroupMemberEntity::class],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class RamkaDatabase : RoomDatabase() {
@@ -136,6 +136,13 @@ abstract class RamkaDatabase : RoomDatabase() {
             }
         }
 
+        /** v9 -> v10 (L6): причина последней неудачи доставки в Outbox. Колонка допускает NULL; существующие записи не меняются. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `outbox` ADD COLUMN `lastError` TEXT")
+            }
+        }
+
         /**
          * Пароль БД — случайный ключ, сгенерированный один раз и хранящийся
          * в [com.ramka.crypto.securestorage.SecureKeyStore] (вызывающая сторона
@@ -145,7 +152,7 @@ abstract class RamkaDatabase : RoomDatabase() {
             val factory = SupportFactory(passphrase)
             return Room.databaseBuilder(context, RamkaDatabase::class.java, "ramka.db")
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build()
         }
     }

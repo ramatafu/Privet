@@ -25,7 +25,9 @@ data class OutboxEntity(
     val contactId: String,
     val attemptCount: Int,
     val nextAttemptAtEpochMillis: Long,
-    val createdAtEpochMillis: Long
+    val createdAtEpochMillis: Long,
+    /** Причина последней неудачи (миграция 9 -> 10); `null` — попыток ещё не было или причина неизвестна. */
+    val lastError: String? = null
 )
 
 @Dao
@@ -44,6 +46,12 @@ interface OutboxDao {
         WHERE messageLocalId = :messageLocalId
     """)
     suspend fun recordFailedAttempt(messageLocalId: String, attemptCount: Int, nextAttemptAtEpochMillis: Long)
+
+    @Query("""
+        UPDATE outbox SET attemptCount = :attemptCount, nextAttemptAtEpochMillis = :nextAttemptAtEpochMillis, lastError = :lastError
+        WHERE messageLocalId = :messageLocalId
+    """)
+    suspend fun recordFailure(messageLocalId: String, attemptCount: Int, nextAttemptAtEpochMillis: Long, lastError: String?)
 
     @Query("DELETE FROM outbox WHERE messageLocalId = :messageLocalId")
     suspend fun remove(messageLocalId: String)
