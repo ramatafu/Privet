@@ -219,6 +219,16 @@ object AppModule {
         directory: LoraContactDirectory
     ) = MeshtasticTransportRepository(radio, keys, directory)
 
+    /** Журнал радио для dev-экрана; собирает события с первых секунд работы приложения (создаётся в [com.ramka.app.RamkaApp]). */
+    @Provides
+    @Singleton
+    fun provideRadioLog(
+        appScope: CoroutineScope,
+        link: com.ramka.app.mesh.SwitchableMeshLink,
+        client: MeshtasticClient,
+        transport: MeshtasticTransportRepository
+    ) = com.ramka.app.lora.RadioLog(appScope, link, client, transport, enabled = com.ramka.app.BuildConfig.DEBUG)
+
     @Provides
     @Singleton
     fun provideLoraPairingService(

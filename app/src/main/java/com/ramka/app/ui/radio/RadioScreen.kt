@@ -89,7 +89,10 @@ fun RadioScreen(onBack: () -> Unit, viewModel: RadioViewModel = hiltViewModel())
             Button(onClick = viewModel::sendHelloToSim, modifier = Modifier.fillMaxWidth()) { Text("Отправить привет симулированной ноде") }
 
             HorizontalDivider()
-            Text("Журнал", style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Журнал", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = viewModel::clearLog) { Text("Очистить") }
+            }
             log.asReversed().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }

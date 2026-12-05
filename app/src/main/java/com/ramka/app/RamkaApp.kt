@@ -24,6 +24,8 @@ class RamkaApp : Application() {
 
     @Inject lateinit var lanDiscoveryService: LanDiscoveryService
     @Inject lateinit var incomingMessageProcessor: IncomingMessageProcessor
+    /** Нужен только чтобы журнал радио начал собирать события сразу (debug); сам по себе ничего не делает. */
+    @Inject lateinit var radioLog: com.ramka.app.lora.RadioLog
     @Inject lateinit var processOutboxUseCase: ProcessOutboxUseCase
     @Inject lateinit var appScope: CoroutineScope
     @Inject lateinit var backgroundDeliveryController: BackgroundDeliveryController

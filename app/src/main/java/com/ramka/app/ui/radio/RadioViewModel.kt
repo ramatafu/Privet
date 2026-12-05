@@ -22,7 +22,8 @@ import javax.inject.Inject
 class RadioViewModel @Inject constructor(
     private val link: SwitchableMeshLink,
     private val client: MeshtasticClient,
-    private val pairing: LoraPairingService
+    private val pairing: LoraPairingService,
+    private val radioLog: com.ramka.app.lora.RadioLog
 ) : ViewModel() {
 
     val mode: StateFlow<RadioMode> = link.mode
@@ -32,27 +33,12 @@ class RadioViewModel @Inject constructor(
     private val _inviteText = MutableStateFlow<String?>(null)
     val inviteText: StateFlow<String?> = _inviteText.asStateFlow()
 
-    private val _log = MutableStateFlow<List<String>>(emptyList())
-    val log: StateFlow<List<String>> = _log.asStateFlow()
+    /** Общий журнал радио (живёт с приложением): события ноды, клиента и транспорта плюс действия на этом экране. */
+    val log: StateFlow<List<String>> = radioLog.lines
 
-    init {
-        // События «ноды»: принятые пакеты, эхо и причины, по которым эха нет. Живут, пока открыт экран; текст без содержимого сообщений.
-        viewModelScope.launch { link.sim.events.collect { say(it) } }
-        viewModelScope.launch { pairing.diagnostics.collect { say(it) } }
-        viewModelScope.launch {
-            radioState.collect { s ->
-                say(
-                    when (s) {
-                        RadioState.Disconnected -> "радио: не подключено"
-                        RadioState.Connecting -> "радио: подключение…"
-                        is RadioState.Ready -> "радио: готово ${s.ownNodeId}"
-                    }
-                )
-            }
-        }
-    }
+    private fun say(line: String) = radioLog.add(line)
 
-    private fun say(line: String) { _log.value = (_log.value + line).takeLast(40) }
+    fun clearLog() = radioLog.clear()
 
     fun selectMode(m: RadioMode) {
         if (!link.setMode(m)) say("Режим ${m.name} пока недоступен (BLE — этап L5)") else say("Транспорт: ${m.name}")
