@@ -288,8 +288,12 @@ class BleMeshLink(
             val receiver = object : BroadcastReceiver() {
                 private var wasBonding = false
                 override fun onReceive(c: Context, intent: Intent) {
-                    val dev = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                    else @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    val dev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
                     if (dev?.address != device.address) return
                     when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
                         BluetoothDevice.BOND_BONDING -> wasBonding = true
@@ -351,7 +355,7 @@ class BleMeshLink(
 
         /** Статусы 5 (недостаточно прав) и 15 (нужно шифрование) — нода требует сопряжения/верный PIN. */
         fun mapStatus(status: Int): BleError = when (status) {
-            5, 15 -> BleError.PAIRING_FAILED
+            5, 15 -> BleError.PAIRING_FAILED // если PIN верный, а ошибка осталась — удалите старое сопряжение с нодой в настройках Bluetooth
             else -> BleError.CONNECT_FAILED
         }
     }
