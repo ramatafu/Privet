@@ -35,7 +35,23 @@ class RadioViewModel @Inject constructor(
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val log: StateFlow<List<String>> = _log.asStateFlow()
 
-    private fun say(line: String) { _log.value = (_log.value + line).takeLast(20) }
+    init {
+        // События «ноды»: принятые пакеты, эхо и причины, по которым эха нет. Живут, пока открыт экран; текст без содержимого сообщений.
+        viewModelScope.launch { link.sim.events.collect { say(it) } }
+        viewModelScope.launch {
+            radioState.collect { s ->
+                say(
+                    when (s) {
+                        RadioState.Disconnected -> "радио: не подключено"
+                        RadioState.Connecting -> "радио: подключение…"
+                        is RadioState.Ready -> "радио: готово ${s.ownNodeId}"
+                    }
+                )
+            }
+        }
+    }
+
+    private fun say(line: String) { _log.value = (_log.value + line).takeLast(40) }
 
     fun selectMode(m: RadioMode) {
         if (!link.setMode(m)) say("Режим ${m.name} пока недоступен (BLE — этап L5)") else say("Транспорт: ${m.name}")
