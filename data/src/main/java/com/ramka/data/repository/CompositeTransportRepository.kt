@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.merge
  * 1. локальная сеть (LAN/mDNS) — если у контакта есть LAN-адрес;
  * 2. LoRa/Meshtastic — если [lora] задан; сам транспорт вернёт `false`, когда ноды нет, у контакта нет nodeId/пары или пакет по LoRa не передаётся.
  *
- * `false` оставляет сообщение в Outbox, дальше работает backoff. Приём: потоки LAN и LoRa объединяются; сбой потока LoRa не
- * обрывает приём по LAN.
+ * `false` оставляет сообщение в Outbox, дальше работает backoff. Приём: потоки LAN и LoRa объединяются; сбой потока одного канала не
+ * обрывает приём по другому.
  *
  * @param onChannelUsed сообщает, каким каналом ушёл пакет (null — не ушёл никак); нужен для индикации в чате.
  */
@@ -54,6 +54,7 @@ class CompositeTransportRepository(
     override fun incomingPackets(): Flow<Pair<ByteArray, ByteArray>> {
         val direct = lan.incomingPackets()
         val radio = lora ?: return direct
-        return merge(direct, radio.incomingPackets().catch { })
+        // Сбой одного канала приёма (например, LAN не смог открыть порт) не должен останавливать другой.
+        return merge(direct.catch { }, radio.incomingPackets().catch { })
     }
 }

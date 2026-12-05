@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 
 /**
  * Транспорт поверх LoRa-ноды Meshtastic (LORA_PROTOCOL.md). Не знает ни про BLE, ни про protobuf: работает с [RadioTransport].
@@ -115,6 +117,8 @@ class MeshtasticTransportRepository(
                 null
             }
         }
+            .onStart { note("LoRa: приём входящих подписан") }
+            .onCompletion { e -> note("LoRa: приём входящих завершён" + (e?.let { ": ${it.javaClass.simpleName}" } ?: "")) }
 
     private suspend fun handle(packet: RadioPacket): Pair<ByteArray, ByteArray>? {
         val frame = packet.payload
