@@ -15,6 +15,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +76,16 @@ class MeshtasticClient(
     private val _state = MutableStateFlow<RadioState>(RadioState.Disconnected)
     override val state: StateFlow<RadioState> = _state.asStateFlow()
 
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 128)
+
+    /** Ход работы клиента (сессия, полученные FromRadio, причины отброшенных пакетов) — без содержимого сообщений; для журнала dev-экрана. */
+    val events: SharedFlow<String> = _events
+
+    private fun note(text: String) {
+        _events.tryEmit(text)
+        log(text)
+    }
+
     private val inbox = Channel<RadioPacket>(capacity = INBOX_CAPACITY, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val incoming: Flow<RadioPacket> = inbox.receiveAsFlow()
 
@@ -116,6 +128,7 @@ class MeshtasticClient(
         try {
             coroutineScope {
                 _state.value = RadioState.Connecting
+                note("Meshtastic: сессия начата")
                 ownNodeNum = null
                 val nonce = nonZeroRandom()
                 val configDone = CompletableDeferred<Unit>()
@@ -123,16 +136,26 @@ class MeshtasticClient(
                 // Подписываемся ДО записи запроса: иначе первые сообщения выгрузки можно потерять.
                 val reader = launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
-                        link.fromRadio.onEach { handle(it, nonce, configDone) }.collect()
+                        link.fromRadio.onEach { bytes ->
+                            // Ошибка разбора одного сообщения не должна обрывать чтение: иначе сессия молча умирает.
+                            try {
+                                handle(bytes, nonce, configDone)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                note("Meshtastic: ошибка обработки FromRadio: ${e.javaClass.simpleName}")
+                            }
+                        }.collect()
+                        note("Meshtastic: поток FromRadio закрыт")
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        log("Meshtastic: чтение из ноды прервано: ${e.javaClass.simpleName}")
+                        note("Meshtastic: чтение из ноды прервано: ${e.javaClass.simpleName}")
                     }
                 }
 
                 if (!link.write(MeshCodec.encodeWantConfig(nonce))) {
-                    log("Meshtastic: не удалось отправить want_config_id")
+                    note("Meshtastic: не удалось отправить want_config_id")
                     link.disconnect()
                     reader.cancel()
                     return@coroutineScope
@@ -140,12 +163,13 @@ class MeshtasticClient(
                 val completed = withTimeoutOrNull(config.configTimeoutMs) { configDone.await() } != null
                 val own = ownNodeNum
                 if (!completed || own == null) {
-                    log("Meshtastic: нода не завершила выгрузку конфигурации за ${config.configTimeoutMs} мс")
+                    note("Meshtastic: нода не завершила выгрузку конфигурации за ${config.configTimeoutMs} мс")
                     link.disconnect()
                     reader.cancel()
                     return@coroutineScope
                 }
                 _state.value = RadioState.Ready(MeshNodeId.format(own))
+                note("Meshtastic: нода готова ${MeshNodeId.format(own)}")
                 if (config.heartbeatIntervalMs > 0) {
                     launch {
                         while (true) {
@@ -163,28 +187,31 @@ class MeshtasticClient(
 
     private fun handle(bytes: ByteArray, nonce: Int, configDone: CompletableDeferred<Unit>) {
         when (val msg = MeshCodec.decodeFromRadio(bytes)) {
-            null -> log("Meshtastic: повреждённое сообщение FromRadio отброшено")
+            null -> note("Meshtastic: повреждённое сообщение FromRadio отброшено")
             is FromRadioMsg.MyInfo -> ownNodeNum = msg.myNodeNum
             is FromRadioMsg.NodeInfo -> rememberNode(msg.num, msg.user, msg.lastHeardSec.takeIf { it > 0 })
             is FromRadioMsg.ConfigComplete -> if (msg.id == nonce) {
-                if (ownNodeNum != null) configDone.complete(Unit) else log("Meshtastic: выгрузка завершена, но my_info не получен")
+                if (ownNodeNum != null) configDone.complete(Unit) else note("Meshtastic: выгрузка завершена, но my_info не получен")
             }
             is FromRadioMsg.QueueStatus -> pendingQueue.remove(msg.meshPacketId)?.complete(msg)
             is FromRadioMsg.Packet -> handlePacket(msg.packet)
-            FromRadioMsg.Rebooted -> log("Meshtastic: нода сообщила о перезагрузке")
+            FromRadioMsg.Rebooted -> note("Meshtastic: нода сообщила о перезагрузке")
             FromRadioMsg.Other -> Unit
         }
     }
 
     private fun handlePacket(p: MeshPacketIn) {
-        val own = ownNodeNum ?: return
-        if (p.from == own) return
+        val own = ownNodeNum ?: run { note("Meshtastic: пакет отброшен — my_info ещё не получен"); return }
+        if (p.from == own) { note("Meshtastic: собственный пакет проигнорирован"); return }
         when (p.portnum) {
             config.portnum -> if (p.to == own) {
                 inbox.trySend(RadioPacket(MeshNodeId.format(p.from), p.payload))
+                note("Meshtastic: пакет от ${MeshNodeId.format(p.from)} (${p.payload.size} Б) передан транспорту")
+            } else {
+                note("Meshtastic: пакет адресован ${MeshNodeId.format(p.to)}, а не нам (${MeshNodeId.format(own)}) — отброшен")
             }
             MeshPort.NODEINFO_APP -> MeshCodec.decodeUser(p.payload)?.let { rememberNode(p.from, it, null) }
-            else -> Unit
+            else -> note("Meshtastic: пакет порта ${p.portnum} проигнорирован (ждём ${config.portnum})")
         }
     }
 
