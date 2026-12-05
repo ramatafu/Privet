@@ -26,7 +26,14 @@
     <!-- Bluetooth: оставлено для BLE-связи с Meshtastic-нодой (до API 30 BLUETOOTH, с API 31 BLUETOOTH_CONNECT; BLUETOOTH_SCAN добавим вместе с BLE-клиентом). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- BLE-связь с нодой Meshtastic (L5). API 31+: BLUETOOTH_SCAN + BLUETOOTH_CONNECT (runtime), геолокация не нужна и не запрашивается
+         (neverForLocation: поиск не используется для определения места). До API 31: BLUETOOTH/BLUETOOTH_ADMIN (install-time) и
+         ACCESS_FINE_LOCATION (runtime, без неё система не отдаёт результаты BLE-сканирования). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
 
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
