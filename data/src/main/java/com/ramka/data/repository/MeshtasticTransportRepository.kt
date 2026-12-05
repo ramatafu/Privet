@@ -61,6 +61,18 @@ class MeshtasticTransportRepository(
         log(text)
     }
 
+    init {
+        reassembler.listener = object : LoraReassembler.Listener {
+            override fun onProgress(contactId: String, group: Int, received: Int, total: Int) {
+                note(if (received == total) "LoRa: собрано $received/$total — сообщение готово" else "LoRa: собрано $received/$total")
+            }
+
+            override fun onDiscarded(contactId: String, group: Int, received: Int, total: Int) {
+                note("LoRa: фрагмент потерян — группа не собрана ($received/$total), отброшена")
+            }
+        }
+    }
+
     override suspend fun sendEncryptedPacket(contact: Contact, packet: ByteArray): Boolean {
         val frames = when (val encoded = envelope.encode(packet)) {
             is LoraEncodeResult.Ok -> encoded.frames
@@ -92,7 +104,8 @@ class MeshtasticTransportRepository(
                 if (i > 0 && interFrameDelayMs > 0) delay(interFrameDelayMs)
                 val sealed = cipher.seal(frame.type, frame.inner, EPOCH)
                 val result = radio.send(nodeId, sealed)
-                if (result !is RadioSendResult.Accepted) { note("LoRa: нода не приняла кадр (${result::class.simpleName})"); return false }
+                if (result !is RadioSendResult.Accepted) { note("LoRa: нода не приняла кадр ${i + 1}/${frames.size} (${result::class.simpleName})"); return false }
+                note("LoRa: кадр ${i + 1}/${frames.size} отправлен")
             }
             note("LoRa: отправлено кадров: ${frames.size}")
             return true
@@ -121,6 +134,7 @@ class MeshtasticTransportRepository(
             .onCompletion { e -> note("LoRa: приём входящих завершён" + (e?.let { ": ${it.javaClass.simpleName}" } ?: "")) }
 
     private suspend fun handle(packet: RadioPacket): Pair<ByteArray, ByteArray>? {
+        reassembler.sweep() // просроченные неполные группы выбрасываем (и логируем) при любом входящем кадре
         val frame = packet.payload
         note("LoRa: принят кадр от ${packet.fromNodeId}, ${frame.size} Б")
         if (frame.size < LoraFrame.OVERHEAD) { note("LoRa: кадр короче минимального — отброшен"); return null }

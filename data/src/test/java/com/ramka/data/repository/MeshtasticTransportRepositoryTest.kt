@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -150,6 +152,24 @@ class MeshtasticTransportRepositoryTest {
         val got = b.radio.deliverTo(b.repo)
         assertEquals(1, got.size)
         assertEquals(AppMessage.Text(idA, long), AppMessage.decode(got[0].second))
+    }
+
+    @Test
+    fun `fragment progress is reported on both sides`() = runBlocking {
+        val (a, b) = pairedDevices()
+        val sentLog = mutableListOf<String>()
+        val gotLog = mutableListOf<String>()
+        val j1 = launch(Dispatchers.Unconfined) { a.repo.diagnostics.collect { sentLog += it } }
+        val j2 = launch(Dispatchers.Unconfined) { b.repo.diagnostics.collect { gotLog += it } }
+        val long = "ж".repeat(200) // 400 Б: несколько кадров
+        assertTrue(a.repo.sendEncryptedPacket(a.directory.list[0], text(idA, long)))
+        b.radio.deliverTo(b.repo)
+        j1.cancel(); j2.cancel()
+        val frames = a.radio.sent.size
+        assertTrue(sentLog.joinToString("\n"), sentLog.any { it.contains("кадр 1/$frames отправлен") })
+        assertTrue(sentLog.any { it.contains("кадр $frames/$frames отправлен") })
+        assertTrue(gotLog.joinToString("\n"), gotLog.any { it.contains("собрано 1/$frames") })
+        assertTrue(gotLog.any { it.contains("собрано $frames/$frames — сообщение готово") })
     }
 
     @Test

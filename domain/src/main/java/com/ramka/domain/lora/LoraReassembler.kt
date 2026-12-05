@@ -15,7 +15,19 @@ class LoraReassembler(
     private val maxGroupsPerContact: Int = 4
 ) {
 
-    private class Partial(val total: Int, val startedAtMs: Long) {
+    /** Наблюдатель за сборкой: прогресс и потерянные группы (для журнала). Вызывается под блокировкой — не делать в нём ничего тяжёлого. */
+    interface Listener {
+        /** Получено [received] из [total] фрагментов группы; `received == total` — сообщение собрано. */
+        fun onProgress(contactId: String, group: Int, received: Int, total: Int) {}
+
+        /** Неполная группа выброшена (таймаут или вытеснение): сообщение не будет показано. */
+        fun onDiscarded(contactId: String, group: Int, received: Int, total: Int) {}
+    }
+
+    /** Наблюдатель; ставится после создания (транспорт подключает журнал). */
+    @Volatile var listener: Listener? = null
+
+    private class Partial(val contactId: String, val group: Int, val total: Int, val startedAtMs: Long) {
         val parts = arrayOfNulls<ByteArray>(total)
         var received = 0
     }
@@ -34,7 +46,7 @@ class LoraReassembler(
         var partial = partials[key]
         if (partial == null) {
             evictOldestFor(contactId)
-            partial = Partial(fragment.total, now)
+            partial = Partial(contactId, fragment.group, fragment.total, now)
             partials[key] = partial
         } else if (partial.total != fragment.total) {
             return null
@@ -42,6 +54,7 @@ class LoraReassembler(
         if (partial.parts[fragment.index] != null) return null
         partial.parts[fragment.index] = fragment.chunk
         partial.received++
+        listener?.onProgress(contactId, fragment.group, partial.received, partial.total)
         if (partial.received < partial.total) return null
 
         partials.remove(key)
@@ -63,14 +76,25 @@ class LoraReassembler(
         partials.clear(); completed.clear()
     }
 
+    /** Выбрасывает просроченные группы (и сообщает о них). Вызывается при каждом [offer], а также отдельно — чтобы потеря была видна вовремя. */
+    @Synchronized
+    fun sweep() = prune(clock())
+
     private fun prune(now: Long) {
-        partials.entries.removeAll { now - it.value.startedAtMs > timeoutMs }
+        val it = partials.entries.iterator()
+        while (it.hasNext()) {
+            val p = it.next().value
+            if (now - p.startedAtMs > timeoutMs) {
+                it.remove()
+                listener?.onDiscarded(p.contactId, p.group, p.received, p.total)
+            }
+        }
         completed.entries.removeAll { now - it.value > timeoutMs }
     }
 
     private fun evictOldestFor(contactId: String) {
         val mine = partials.keys.filter { it.startsWith("$contactId/") }
-        if (mine.size >= maxGroupsPerContact) partials.remove(mine.first())
+        if (mine.size >= maxGroupsPerContact) partials.remove(mine.first())?.let { listener?.onDiscarded(it.contactId, it.group, it.received, it.total) }
     }
 
     companion object {

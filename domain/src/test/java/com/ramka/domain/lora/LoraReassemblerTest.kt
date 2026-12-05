@@ -71,4 +71,33 @@ class LoraReassemblerTest {
         assertEquals(2, r.pendingGroups())
         assertNull(r.offer("c", frag(1, 1, 2, 2))) // группа 1 вытеснена, остаётся одиночным обрывком
     }
+
+    @Test
+    fun `listener reports progress and the discarded group after the timeout`() {
+        val events = mutableListOf<String>()
+        val r = LoraReassembler({ now }, timeoutMs = 30_000)
+        r.listener = object : LoraReassembler.Listener {
+            override fun onProgress(contactId: String, group: Int, received: Int, total: Int) { events += "p $received/$total" }
+            override fun onDiscarded(contactId: String, group: Int, received: Int, total: Int) { events += "d $received/$total" }
+        }
+        r.offer("c", frag(1, 0, 3, 10)); r.offer("c", frag(1, 2, 3, 30))
+        now = 31_000
+        r.sweep() // не дожидаясь следующего кадра
+        assertEquals(listOf("p 1/3", "p 2/3", "d 2/3"), events)
+        assertEquals(0, r.pendingGroups())
+    }
+
+    @Test
+    fun `a completed group reports full progress and is not reported as discarded`() {
+        val events = mutableListOf<String>()
+        val r = LoraReassembler({ now })
+        r.listener = object : LoraReassembler.Listener {
+            override fun onProgress(contactId: String, group: Int, received: Int, total: Int) { events += "p $received/$total" }
+            override fun onDiscarded(contactId: String, group: Int, received: Int, total: Int) { events += "d" }
+        }
+        r.offer("c", frag(1, 1, 2, 20)); r.offer("c", frag(1, 0, 2, 10))
+        now = 10 * 60 * 1000L + 1
+        r.sweep()
+        assertEquals(listOf("p 1/2", "p 2/2"), events)
+    }
 }
