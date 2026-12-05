@@ -35,7 +35,7 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox")
     fun observeAll(): Flow<List<OutboxEntity>>
 
-    @Query("SELECT * FROM outbox WHERE nextAttemptAtEpochMillis <= :nowEpochMillis")
+    @Query("SELECT * FROM outbox WHERE nextAttemptAtEpochMillis <= :nowEpochMillis ORDER BY createdAtEpochMillis ASC")
     suspend fun due(nowEpochMillis: Long): List<OutboxEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
