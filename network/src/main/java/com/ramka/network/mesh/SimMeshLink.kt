@@ -70,8 +70,9 @@ class SimMeshLink(
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-    private var rx = Channel<ByteArray>(Channel.UNLIMITED)
-    override val fromRadio: Flow<ByteArray> = flow { emitAll(rx.receiveAsFlow()) } // канал берётся в момент подписки: после connect() он новый
+    /** Один постоянный канал FromRadio: его не подменяют при переподключении, поэтому читатель и писатель не могут разойтись по разным каналам. */
+    private val rx = Channel<ByteArray>(Channel.UNLIMITED)
+    override val fromRadio: Flow<ByteArray> = flow { emitAll(rx.receiveAsFlow()) } // постоянный канал: читает активная сессия клиента
 
     val ownNodeId: String get() = MeshNodeId.format(ownNodeNum)
 
@@ -97,10 +98,9 @@ class SimMeshLink(
         injectFrom(peer.num, sealed)
     }
 
-    /** Поднимает «соединение» (клиент сам начнёт рукопожатие). Новый канал: хвост прошлого сеанса не просачивается. */
+    /** Поднимает «соединение» (клиент сам начнёт рукопожатие). Остатки прошлого сеанса из канала выбрасываются. */
     fun connect() {
-        rx.close()
-        rx = Channel(Channel.UNLIMITED)
+        while (rx.tryReceive().isSuccess) { /* сбрасываем хвост */ }
         _connected.value = true
     }
 
@@ -114,8 +114,11 @@ class SimMeshLink(
     /** Пакет PRIVATE_APP «из эфира» от ноды [fromNum] нашей ноде; для проверки приёма без отправки. */
     fun injectFrom(fromNum: Int, payload: ByteArray, port: Int = echoPort) {
         if (!_connected.value) { event("sim: связь разорвана — пакет от ${MeshNodeId.format(fromNum)} не отправлен"); return }
-        rx.trySend(framePacket(fromNum, ownNodeNum, port, payload))
-        event("sim: → пакет от ${MeshNodeId.format(fromNum)} нашей ноде, ${payload.size} Б")
+        val queued = rx.trySend(framePacket(fromNum, ownNodeNum, port, payload)).isSuccess
+        event(
+            if (queued) "sim: → пакет от ${MeshNodeId.format(fromNum)} нашей ноде, ${payload.size} Б (в очереди FromRadio)"
+            else "sim: пакет от ${MeshNodeId.format(fromNum)} НЕ поставлен в очередь FromRadio"
+        )
     }
 
     override suspend fun write(toRadio: ByteArray): Boolean {
