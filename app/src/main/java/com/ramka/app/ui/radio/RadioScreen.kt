@@ -20,6 +20,11 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
+import com.ramka.app.ble.BleError
+import com.ramka.app.ble.BlePermissions
+import com.ramka.app.ble.BleState
 import com.ramka.app.mesh.RadioMode
 import com.ramka.app.ui.qr.PortraitCaptureActivity
 import com.ramka.app.ui.qr.QrCodeImage
@@ -34,7 +39,55 @@ fun RadioScreen(onBack: () -> Unit, viewModel: RadioViewModel = hiltViewModel())
     val nodes by viewModel.nodes.collectAsState()
     val invite by viewModel.inviteText.collectAsState()
     val log by viewModel.log.collectAsState()
+    val bleState by viewModel.bleState.collectAsState()
+    val bleScanning by viewModel.bleScanning.collectAsState()
+    val bleNodes by viewModel.bleNodes.collectAsState()
+    val bleMessage by viewModel.bleMessage.collectAsState()
+    val ownNodeName by viewModel.ownNodeName.collectAsState()
+    val bleDeviceName by viewModel.bleDeviceName.collectAsState()
     val context = LocalContext.current
+
+    // BLE: сначала разрешения, затем включённый Bluetooth, затем само действие.
+    var pendingBleAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showBluetoothOffDialog by remember { mutableStateOf(false) }
+    fun runWhenBleReady(action: () -> Unit) {
+        if (!BlePermissions.hasAll(context)) { pendingBleAction = action; return }
+        if (!BlePermissions.isEnabled(context)) { pendingBleAction = action; showBluetoothOffDialog = true; return }
+        action()
+    }
+    val blePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val action = pendingBleAction
+        if (action != null && BlePermissions.hasAll(context)) {
+            pendingBleAction = null
+            runWhenBleReady(action)
+        } else if (action != null) {
+            pendingBleAction = null
+            viewModel.reportBleError(BleError.PERMISSION)
+        }
+    }
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val action = pendingBleAction
+        pendingBleAction = null
+        if (action != null && BlePermissions.isEnabled(context)) action()
+    }
+    LaunchedEffect(pendingBleAction) {
+        // Запрос недостающих разрешений запускаем, когда отложено действие, а разрешений нет.
+        if (pendingBleAction != null && !BlePermissions.hasAll(context)) blePermissionLauncher.launch(BlePermissions.missing(context).toTypedArray())
+    }
+    if (showBluetoothOffDialog) {
+        AlertDialog(
+            onDismissRequest = { showBluetoothOffDialog = false; pendingBleAction = null },
+            title = { Text("Включите Bluetooth") },
+            text = { Text("Для связи с нодой нужен включённый Bluetooth.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBluetoothOffDialog = false
+                    enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                }) { Text("Включить") }
+            },
+            dismissButton = { TextButton(onClick = { showBluetoothOffDialog = false; pendingBleAction = null }) { Text("Отмена") } }
+        )
+    }
 
     val scanOptions = remember {
         ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
@@ -58,7 +111,7 @@ fun RadioScreen(onBack: () -> Unit, viewModel: RadioViewModel = hiltViewModel())
             Text("Транспорт", style = MaterialTheme.typography.titleMedium)
             ModeRow("LAN (радио выключено)", mode == RadioMode.LAN, true) { viewModel.selectMode(RadioMode.LAN) }
             ModeRow("SimMeshLink (симуляция ноды)", mode == RadioMode.SIM_MESH, true) { viewModel.selectMode(RadioMode.SIM_MESH) }
-            ModeRow("MeshtasticClient (BLE) — L5", mode == RadioMode.MESHTASTIC, false) { viewModel.selectMode(RadioMode.MESHTASTIC) }
+            ModeRow("BleMeshLink (нода по Bluetooth)", mode == RadioMode.BLE_MESH, true) { viewModel.selectMode(RadioMode.BLE_MESH) }
 
             Text(
                 when (val s = state) {
@@ -72,6 +125,42 @@ fun RadioScreen(onBack: () -> Unit, viewModel: RadioViewModel = hiltViewModel())
             Text("Ноды (${nodes.size})", style = MaterialTheme.typography.titleMedium)
             if (nodes.isEmpty()) Text("—", color = MaterialTheme.colorScheme.secondary)
             nodes.values.forEach { n -> Text("${n.nodeId}  ${n.longName ?: ""} ${n.shortName?.let { "($it)" } ?: ""}") }
+
+            if (mode == RadioMode.BLE_MESH) {
+                HorizontalDivider()
+                Text("Подключить ноду (BLE)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when (bleState) {
+                        BleState.DISCONNECTED -> "Bluetooth: отключено"
+                        BleState.CONNECTING -> "Bluetooth: подключение…"
+                        BleState.CONNECTED -> "Bluetooth: подключено" + (ownNodeName ?: bleDeviceName)?.let { " — $it" }.orEmpty()
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                bleMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                Text(
+                    "При первом подключении система попросит PIN сопряжения: введите код с экрана ноды.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { runWhenBleReady(viewModel::startScan) }, enabled = !bleScanning) {
+                        Text(if (bleScanning) "Поиск…" else "Сканировать ноды")
+                    }
+                    if (bleState != BleState.DISCONNECTED) OutlinedButton(onClick = viewModel::disconnectBle) { Text("Отключиться") }
+                }
+                bleNodes.forEach { node ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(node.name ?: "Meshtastic (без имени)")
+                            Text("${node.address} · ${node.rssi} дБм", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+                        OutlinedButton(
+                            onClick = { runWhenBleReady { viewModel.connectBle(node) } },
+                            enabled = bleState == BleState.DISCONNECTED
+                        ) { Text("Подключиться") }
+                    }
+                }
+            }
 
             HorizontalDivider()
             Button(onClick = viewModel::showQr, modifier = Modifier.fillMaxWidth()) { Text("Показать QR") }

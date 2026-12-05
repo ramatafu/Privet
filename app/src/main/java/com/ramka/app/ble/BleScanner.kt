@@ -76,6 +76,9 @@ class BleScanner(private val context: Context, private val scope: CoroutineScope
         timeoutJob = scope.launch { delay(timeoutMs); finish(reportEmpty = true) }
     }
 
+    /** Ошибка, найденная вызывающим до запуска поиска (разрешение не выдано). */
+    fun report(error: BleError) { _error.value = error }
+
     /** Остановка пользователем: «ничего не найдено» не сообщается. */
     fun stop() = finish(reportEmpty = false)
 

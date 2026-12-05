@@ -14,6 +14,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -23,12 +24,41 @@ class RadioViewModel @Inject constructor(
     private val link: SwitchableMeshLink,
     private val client: MeshtasticClient,
     private val pairing: LoraPairingService,
-    private val radioLog: com.ramka.app.lora.RadioLog
+    private val radioLog: com.ramka.app.lora.RadioLog,
+    private val scanner: com.ramka.app.ble.BleScanner
 ) : ViewModel() {
 
     val mode: StateFlow<RadioMode> = link.mode
     val radioState: StateFlow<RadioState> = (client as RadioTransport).state
     val nodes: StateFlow<Map<String, MeshNode>> = client.nodes
+
+    // --- BLE ---
+    val bleState: StateFlow<com.ramka.app.ble.BleState> = link.ble.state
+    val bleScanning: StateFlow<Boolean> = scanner.scanning
+    val bleNodes: StateFlow<List<com.ramka.app.ble.BleNode>> = scanner.nodes
+
+    /** Текст последней ошибки BLE (подключение приоритетнее поиска) или `null`. */
+    val bleMessage: StateFlow<String?> = kotlinx.coroutines.flow.combine(link.ble.error, scanner.error) { conn, scan -> (conn ?: scan)?.message }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Имя нашей ноды в mesh из рукопожатия клиента (NodeDB), если нода подключена и уже сообщила его. */
+    val ownNodeName: StateFlow<String?> = kotlinx.coroutines.flow.combine(client.state, client.nodes) { s, n ->
+        (s as? RadioState.Ready)?.let { n[it.ownNodeId]?.longName }
+    }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), null)
+
+    val bleDeviceName: StateFlow<String?> = link.ble.deviceName
+
+    fun startScan() { say("ble: поиск нод Meshtastic"); scanner.start() }
+    fun stopScan() = scanner.stop()
+    fun connectBle(node: com.ramka.app.ble.BleNode) {
+        scanner.stop()
+        say("ble: подключаюсь к ${node.name ?: node.address}")
+        link.ble.connect(node.address, node.name)
+    }
+    fun disconnectBle() = link.ble.disconnectUser()
+
+    /** Ошибка, возникшая до обращения к BLE (например, отказ в разрешении): показывается так же, как остальные. */
+    fun reportBleError(error: com.ramka.app.ble.BleError) = scanner.report(error)
 
     private val _inviteText = MutableStateFlow<String?>(null)
     val inviteText: StateFlow<String?> = _inviteText.asStateFlow()
@@ -41,7 +71,8 @@ class RadioViewModel @Inject constructor(
     fun clearLog() = radioLog.clear()
 
     fun selectMode(m: RadioMode) {
-        if (!link.setMode(m)) say("Режим ${m.name} пока недоступен (BLE — этап L5)") else say("Транспорт: ${m.name}")
+        link.setMode(m)
+        if (m != RadioMode.BLE_MESH) scanner.stop()
         if (m != RadioMode.SIM_MESH) _inviteText.value = null
     }
 
