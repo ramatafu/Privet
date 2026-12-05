@@ -43,6 +43,7 @@ class RadioLog(
     init {
         if (enabled) {
             scope.launch { link.sim.events.collect { add(it) } }
+            scope.launch { link.ble.events.collect { add(it) } }
             scope.launch { client.events.collect { add(it) } }
             scope.launch { transport.diagnostics.collect { add(it) } }
             scope.launch { link.mode.collect { add("режим транспорта: ${it.name}") } }

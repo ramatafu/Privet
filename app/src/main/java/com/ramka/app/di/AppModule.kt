@@ -188,10 +188,23 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideSwitchableMeshLink(appScope: CoroutineScope, sim: com.ramka.network.mesh.SimMeshLink) =
-        com.ramka.app.mesh.SwitchableMeshLink(appScope, sim)
+    fun provideBleMeshLink(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context, appScope: CoroutineScope) =
+        com.ramka.app.ble.BleMeshLink(ctx, appScope)
 
-    /** Источник связи с нодой. Режим по умолчанию — LAN (радио не подключено); `BleMeshLink` (L5) встанет в [com.ramka.app.mesh.SwitchableMeshLink]. */
+    @Provides
+    @Singleton
+    fun provideBleScanner(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context, appScope: CoroutineScope) =
+        com.ramka.app.ble.BleScanner(ctx, appScope)
+
+    @Provides
+    @Singleton
+    fun provideSwitchableMeshLink(
+        appScope: CoroutineScope,
+        sim: com.ramka.network.mesh.SimMeshLink,
+        ble: com.ramka.app.ble.BleMeshLink
+    ) = com.ramka.app.mesh.SwitchableMeshLink(appScope, sim, ble)
+
+    /** Источник связи с нодой. Режим по умолчанию — LAN (радио не подключено); LAN / SimMeshLink / BleMeshLink переключаются в [com.ramka.app.mesh.SwitchableMeshLink]. */
     @Provides
     @Singleton
     fun provideMeshLink(switchable: com.ramka.app.mesh.SwitchableMeshLink): MeshLink = switchable

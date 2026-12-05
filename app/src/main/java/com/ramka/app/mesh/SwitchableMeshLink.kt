@@ -1,16 +1,19 @@
 package com.ramka.app.mesh
 
+import com.ramka.app.ble.BleMeshLink
 import com.ramka.network.mesh.MeshLink
 import com.ramka.network.mesh.SimMeshLink
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 
 /** Транспорт, выбранный на dev-экране «Радио». */
@@ -19,37 +22,54 @@ enum class RadioMode {
     LAN,
     /** Симулированная нода [SimMeshLink]. */
     SIM_MESH,
-    /** Реальная нода по BLE — этап L5, пока не доступна. */
-    MESHTASTIC
+    /** Реальная нода по BLE ([BleMeshLink]); подключение к конкретной ноде — отдельным действием (поиск и «Подключиться»). */
+    BLE_MESH
 }
 
 /**
  * [MeshLink] с переключаемым источником. В release-сборке режим всегда [RadioMode.LAN] (экран «Радио» есть только в debug).
- * Когда появится `BleMeshLink` (L5), он заменит [RadioMode.MESHTASTIC] здесь, а не в остальном коде.
+ * Смена режима отключает покинутый источник; выбор [RadioMode.BLE_MESH] сам к ноде не подключает.
  */
-class SwitchableMeshLink(scope: CoroutineScope, val sim: SimMeshLink) : MeshLink {
+@OptIn(ExperimentalCoroutinesApi::class)
+class SwitchableMeshLink(scope: CoroutineScope, val sim: SimMeshLink, val ble: BleMeshLink) : MeshLink {
     private val _mode = MutableStateFlow(RadioMode.LAN)
     val mode: StateFlow<RadioMode> = _mode.asStateFlow()
 
-    /** `false`, если режим недоступен (MESHTASTIC до L5): режим не меняется. */
+    /** Всегда `true`; результат оставлен для вызывающего кода. */
     fun setMode(mode: RadioMode): Boolean {
-        if (mode == RadioMode.MESHTASTIC) return false
-        // Повторный выбор того же режима — не-операция. Иначе sim.connect() закрывал канал, который читает клиент, а `connected`
-        // оставался true (StateFlow не эмитит то же значение): сессия клиента завершалась и больше не стартовала (состояние «не подключено»).
+        // Повторный выбор того же режима — не-операция. Иначе sim.connect() сбрасывал бы очередь при connected=true
+        // (StateFlow не эмитит то же значение), и сессия клиента не перезапустилась бы.
         if (mode == _mode.value) return true
-        if (mode == RadioMode.SIM_MESH) sim.connect() else sim.disconnectLink()
+        // Покидаем прежний режим: гасим его источник.
+        when (_mode.value) {
+            RadioMode.SIM_MESH -> sim.disconnectLink()
+            RadioMode.BLE_MESH -> ble.disconnectUser()
+            RadioMode.LAN -> Unit
+        }
+        if (mode == RadioMode.SIM_MESH) sim.connect()
         _mode.value = mode
         return true
     }
 
     override val connected: StateFlow<Boolean> =
-        combine(_mode, sim.connected) { m, c -> m == RadioMode.SIM_MESH && c }
-            .stateIn(scope, SharingStarted.Eagerly, false)
+        _mode.flatMapLatest { m ->
+            when (m) {
+                RadioMode.LAN -> flowOf(false)
+                RadioMode.SIM_MESH -> sim.connected
+                RadioMode.BLE_MESH -> ble.connected
+            }
+        }.stateIn(scope, SharingStarted.Eagerly, false)
 
-    override val fromRadio: Flow<ByteArray> = flow { emitAll(sim.fromRadio) }
+    private fun active(): MeshLink? = when (_mode.value) {
+        RadioMode.LAN -> null
+        RadioMode.SIM_MESH -> sim
+        RadioMode.BLE_MESH -> ble
+    }
 
-    override suspend fun write(toRadio: ByteArray): Boolean =
-        if (_mode.value == RadioMode.SIM_MESH) sim.write(toRadio) else false
+    /** Источник выбирается в момент подписки (клиент подписывается уже после `connected = true`, режим к тому времени выбран). */
+    override val fromRadio: Flow<ByteArray> = flow { active()?.let { emitAll(it.fromRadio) } }
 
-    override suspend fun disconnect() = sim.disconnectLink()
+    override suspend fun write(toRadio: ByteArray): Boolean = active()?.write(toRadio) ?: false
+
+    override suspend fun disconnect() { active()?.disconnect() }
 }
