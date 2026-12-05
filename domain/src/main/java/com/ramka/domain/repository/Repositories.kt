@@ -87,6 +87,9 @@ interface OutboxRepository {
     suspend fun due(nowEpochMillis: Long): List<com.ramka.domain.model.OutboxEntry>
     /** Попытка не удалась — увеличить счётчик и назначить следующее время по backoff. */
     suspend fun recordFailedAttempt(messageLocalId: String, attemptCount: Int, nextAttemptAtEpochMillis: Long)
+    /** То же, что выше, плюс причина неудачи ([com.ramka.domain.model.OutboxEntry.lastError]). По умолчанию причина не сохраняется; Room-реализация её хранит. */
+    suspend fun recordFailedAttempt(messageLocalId: String, attemptCount: Int, nextAttemptAtEpochMillis: Long, lastError: String?) =
+        recordFailedAttempt(messageLocalId, attemptCount, nextAttemptAtEpochMillis)
     /** Попытка удалась (сообщение ушло по сети) — запись больше не нужна в очереди. */
     suspend fun remove(messageLocalId: String)
 }

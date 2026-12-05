@@ -19,5 +19,7 @@ data class OutboxEntry(
     val contactId: String,
     val attemptCount: Int,
     val nextAttemptAtEpochMillis: Long,
-    val createdAtEpochMillis: Long
+    val createdAtEpochMillis: Long,
+    /** Причина последней неудачной попытки (для диагностики; в сеть не передаётся). */
+    val lastError: String? = null
 )

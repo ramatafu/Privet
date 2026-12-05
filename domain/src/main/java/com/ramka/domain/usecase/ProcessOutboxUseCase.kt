@@ -4,6 +4,8 @@ import com.ramka.domain.model.AppMessage
 import com.ramka.domain.model.MessageBody
 import com.ramka.domain.model.MessageStatus
 import com.ramka.domain.model.OutboxEntry
+import com.ramka.domain.model.OutboxPolicy
+import com.ramka.domain.model.OutboxPolicyResolver
 import com.ramka.domain.repository.MessageRepository
 import com.ramka.domain.repository.OutboxRepository
 import com.ramka.domain.util.Jitter
@@ -26,13 +28,26 @@ class ProcessOutboxUseCase(
     private val messageRepository: MessageRepository,
     private val attemptDelivery: AttemptDeliveryUseCase,
     /** Джиттер ±20% на интервал повтора (этап 2.5); по умолчанию — боевой конфиг. */
-    private val jitter: Jitter = Jitter()
+    private val jitter: Jitter = Jitter(),
+    /** Политика повторов по контакту (LoRa: ограниченное число попыток). По умолчанию — прежнее поведение. */
+    private val policyResolver: OutboxPolicyResolver = OutboxPolicyResolver.BACKOFF,
+    /** Причина последней неудачи транспорта: сохраняется в записи Outbox как `lastError`. */
+    private val failureReason: () -> String? = { null }
 ) {
     /** Сообщения, которые обрабатываются прямо сейчас: параллельные вызовы не отправят одно и то же дважды. */
     private val inFlight = HashSet<String>()
 
     suspend fun processDue(nowEpochMillis: Long) {
         process(outboxRepository.due(nowEpochMillis), nowEpochMillis, forced = false)
+    }
+
+    /**
+     * Только записи с ограничением попыток ([OutboxPolicy.Limited], LoRa), чьё время наступило. Их повторы идут по таймеру в секундах
+     * (см. LoraOutboxPump), а не по редким триггерам: остальные записи (LAN) этот вызов не трогает.
+     */
+    suspend fun processDueLimited(nowEpochMillis: Long) {
+        val entries = outboxRepository.due(nowEpochMillis).filter { policyResolver.policyFor(it.contactId) is OutboxPolicy.Limited }
+        process(entries, nowEpochMillis, forced = false)
     }
 
     /**
@@ -93,12 +108,20 @@ class ProcessOutboxUseCase(
             outboxRepository.remove(entry.messageLocalId)
         } else if (!forced) {
             val nextAttemptCount = entry.attemptCount + 1
-            val delay = jitter.applyBackoff(RetryBackoff.nextDelayMillis(nextAttemptCount))
-            outboxRepository.recordFailedAttempt(
-                entry.messageLocalId,
-                nextAttemptCount,
-                nowEpochMillis + delay
-            )
+            val reason = failureReason()
+            val policy = policyResolver.policyFor(entry.contactId)
+            if (policy is OutboxPolicy.Limited) {
+                if (nextAttemptCount >= policy.maxAttempts) {
+                    // Попытки исчерпаны: не копим вечную очередь на медленном канале. Дальше — только по просьбе пользователя.
+                    messageRepository.updateStatus(entry.messageLocalId, MessageStatus.FAILED)
+                    outboxRepository.remove(entry.messageLocalId)
+                } else {
+                    outboxRepository.recordFailedAttempt(entry.messageLocalId, nextAttemptCount, nowEpochMillis + policy.retryDelayMs, reason)
+                }
+            } else {
+                val delay = jitter.applyBackoff(RetryBackoff.nextDelayMillis(nextAttemptCount))
+                outboxRepository.recordFailedAttempt(entry.messageLocalId, nextAttemptCount, nowEpochMillis + delay, reason)
+            }
         }
     }
 }

@@ -18,7 +18,11 @@ class SendMessageUseCase(
     private val contactRepository: ContactRepository,
     private val messageRepository: MessageRepository,
     private val outboxRepository: OutboxRepository,
-    private val attemptDelivery: AttemptDeliveryUseCase
+    private val attemptDelivery: AttemptDeliveryUseCase,
+    /** Политика повторов по контакту; по умолчанию прежняя (бесконечный backoff). */
+    private val policyResolver: OutboxPolicyResolver = OutboxPolicyResolver.BACKOFF,
+    /** Причина последней неудачи транспорта (для Outbox); по умолчанию неизвестна. */
+    private val failureReason: () -> String? = { null }
 ) {
     suspend operator fun invoke(contactId: String, text: String, nowEpochMillis: Long = System.currentTimeMillis()): Message {
         requireNotNull(contactRepository.getContact(contactId)) {
@@ -50,9 +54,19 @@ class SendMessageUseCase(
             messageRepository.updateStatus(message.localId, MessageStatus.SENT)
             outboxRepository.remove(message.localId)
         }
-        // При неудаче запись в Outbox остаётся как есть (attemptCount=0,
-        // nextAttempt=nowEpochMillis) — её подхватит ближайший триггер ЭТАП B.2,
-        // не отдельная логика retry прямо здесь.
+        // При неудаче запись в Outbox остаётся как есть (attemptCount=0, nextAttempt=nowEpochMillis) — её подхватит ближайший
+        // триггер ЭТАП B.2. Исключение — политика с ограничением попыток (LoRa): эта первая попытка считается, чтобы всего их было N.
+        else {
+            val policy = policyResolver.policyFor(contactId)
+            if (policy is OutboxPolicy.Limited) {
+                if (policy.maxAttempts <= 1) {
+                    messageRepository.updateStatus(message.localId, MessageStatus.FAILED)
+                    outboxRepository.remove(message.localId)
+                    return message.copy(status = MessageStatus.FAILED)
+                }
+                outboxRepository.recordFailedAttempt(message.localId, 1, nowEpochMillis + policy.retryDelayMs, failureReason())
+            }
+        }
 
         return message
     }
