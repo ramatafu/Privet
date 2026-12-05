@@ -338,3 +338,4 @@ AEAD = ChaCha20-Poly1305, nonce = 12 нулевых байт (k1 и k2 одно�
 - Номер сообщения в AAD, дубликаты отбрасываются.
 - mDNS instance name — случайный.
 - Пароль SQLCipher — случайные 32 байта в `SecureKeyStore`.
+- **L-17. UUID характеристик BLE взяты из официального клиента, а не из постановки L5.** В задаче были указаны характеристики `6ba1b218-…-eafe/eaff/eb00`; у Meshtastic они другие: ToRadio `f75c76d2-129e-4dad-a1dd-7866124401e7`, FromRadio `2c55e69e-4993-11ed-b878-0242ac120002`, FromNum `ed9da18c-a800-4f66-a670-aa7547e34453` (UUID сервиса `6ba1b218-15a8-461f-9fa8-5dcae273eafd` совпал). Сверено с `meshtastic/python` (`ble_interface.py`) и прошивкой (`NimbleBluetooth.cpp`). Запись в ToRadio не разбивается на куски по MTU: одна запись = одно сообщение `ToRadio` (до 512 Б), MTU запрашивается 512; FromRadio читается по уведомлению FromNum до пустого ответа.
