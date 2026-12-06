@@ -17,11 +17,19 @@ class LanDiscoveryService(context: Context) {
     private val lock = Any()
     private var registrationHoldsMulticast = false
     private var registration: NsdManager.RegistrationListener? = null
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 64)
+
+    /** Ход mDNS-анонса и поиска для журнала. */
+    val events: kotlinx.coroutines.flow.SharedFlow<String> = _events
+
+    private fun note(text: String) { _events.tryEmit(text) }
+
     private var registered = false
     private var unregisterWhenRegistered = false
 
     fun registerService(port: Int, instanceName: String) {
         Log.d("ramka", "NSD: Попытка регистрации сервиса: $instanceName на порту $port")
+        note("LAN: mDNS анонс — регистрирую сервис на порту $port")
         val serviceInfo = NsdServiceInfo().apply {
             serviceName = instanceName
             serviceType = SERVICE_TYPE
@@ -30,6 +38,7 @@ class LanDiscoveryService(context: Context) {
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {
                 Log.d("ramka", "NSD: Успешно зарегистрирован в сети как ${info.serviceName}")
+                note("LAN: mDNS анонс — зарегистрирован как ${info.serviceName}")
                 val unregisterNow = synchronized(lock) {
                     if (registration !== this) return@synchronized false
                     registered = true
@@ -48,6 +57,7 @@ class LanDiscoveryService(context: Context) {
 
             override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
                 Log.e("ramka", "NSD: ОШИБКА регистрации сервиса, код: $errorCode")
+                note("LAN: mDNS анонс не удался, код $errorCode")
                 synchronized(lock) {
                     if (registration !== this) return
                     registration = null
@@ -79,6 +89,7 @@ class LanDiscoveryService(context: Context) {
             nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (e: Exception) {
             Log.e("ramka", "NSD: Исключение при регистрации: ${e.message}")
+            note("LAN: mDNS анонс — исключение ${e.javaClass.simpleName}")
             synchronized(lock) { if (registration === listener) registration = null }
             releaseRegistrationMulticast()
         }
@@ -114,9 +125,11 @@ class LanDiscoveryService(context: Context) {
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {
                 Log.d("ramka", "NSD: Поиск успешно запущен")
+                note("LAN: mDNS поиск запущен")
             }
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 Log.e("ramka", "NSD: ОШИБКА запуска поиска, код: $errorCode")
+                note("LAN: mDNS поиск не запустился, код $errorCode")
                 close()
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {

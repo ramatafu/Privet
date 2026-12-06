@@ -23,12 +23,23 @@ class LanSocketBinder(context: Context) {
     /** Подходящие сети → «без интернета» (`true`). */
     private val networks = ConcurrentHashMap<Network, Boolean>()
 
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
+
+    /** Какие локальные сети видны и к какой привязываются сокеты — для журнала. */
+    val events: kotlinx.coroutines.flow.SharedFlow<String> = _events
+
+    private fun note(text: String) { _events.tryEmit(text) }
+
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { networks.putIfAbsent(network, false) }
+        override fun onAvailable(network: Network) {
+            if (networks.putIfAbsent(network, false) == null) note("LAN: локальная сеть доступна ($network)")
+        }
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
             networks[network] = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         }
-        override fun onLost(network: Network) { networks.remove(network) }
+        override fun onLost(network: Network) {
+            if (networks.remove(network) != null) note("LAN: локальная сеть потеряна ($network)")
+        }
     }
 
     init {
@@ -48,7 +59,10 @@ class LanSocketBinder(context: Context) {
     /** Привязывает [socket] к локальной сети; [IOException], если её нет (например, телефон только в мобильной сети). */
     fun bind(socket: Socket) {
         val net = networks.entries.sortedByDescending { it.value }.firstOrNull()?.key
-            ?: throw IOException("нет локальной сети (Wi-Fi/Ethernet)")
+            ?: run {
+                note("LAN: нет локальной сети (Wi-Fi/Ethernet) — сокет привязать не к чему")
+                throw IOException("нет локальной сети (Wi-Fi/Ethernet)")
+            }
         net.bindSocket(socket)
     }
 }

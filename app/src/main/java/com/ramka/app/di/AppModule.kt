@@ -239,8 +239,14 @@ object AppModule {
         appScope: CoroutineScope,
         link: com.ramka.app.mesh.SwitchableMeshLink,
         client: MeshtasticClient,
-        transport: MeshtasticTransportRepository
-    ) = com.ramka.app.lora.RadioLog(appScope, link, client, transport, enabled = com.ramka.app.BuildConfig.DEBUG)
+        transport: MeshtasticTransportRepository,
+        lan: SecureLanChannel,
+        lanDiscovery: com.ramka.network.local.LanDiscoveryService,
+        lanBinder: com.ramka.app.network.LanSocketBinder,
+        lanVisibility: com.ramka.app.discovery.LanVisibilityController
+    ) = com.ramka.app.lora.RadioLog(
+        appScope, link, client, transport, lan, lanDiscovery, lanBinder, lanVisibility, enabled = com.ramka.app.BuildConfig.DEBUG
+    )
 
     @Provides
     @Singleton

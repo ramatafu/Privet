@@ -7,6 +7,12 @@ import com.ramka.crypto.ratchet.SessionCipher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.isActive
@@ -47,10 +53,28 @@ class SecureLanChannel(
     private val handshakeTimeoutMillis: Long = HANDSHAKE_TIMEOUT_MILLIS,
     private val dataIdleTimeoutMillis: Int = DATA_IDLE_TIMEOUT_MILLIS,
     /** Привязывает исходящий сокет к локальной сети (Wi-Fi/Ethernet) ДО connect; бросает [java.io.IOException], если такой сети нет. */
+    /** Сколько раз пробовать открыть порт сервера и с какой паузой (порт может быть ещё занят прошлым процессом). */
+    private val bindRetries: Int = 5,
+    private val bindRetryDelayMillis: Long = 2_000L,
     private val socketBinder: (Socket) -> Unit = {},
     private val lookupSigningKey: suspend (remoteStaticX25519: ByteArray) -> ByteArray?
 ) {
     private var serverSocket: ServerSocket? = null
+
+    /** Порт, на котором слушает (или будет слушать) LAN-сервер. */
+    val listenPort: Int get() = port
+
+    private val _serverState = MutableStateFlow<LanServerState>(LanServerState.Stopped)
+
+    /** Состояние LAN-сервера: слушает / остановлен / не смог открыть порт. */
+    val serverState: StateFlow<LanServerState> = _serverState.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 64)
+
+    /** Ход работы LAN-канала для журнала (адреса и размеры, без содержимого сообщений). */
+    val events: SharedFlow<String> = _events
+
+    private fun note(text: String) { _events.tryEmit(text) }
 
     companion object {
         /** Общий лимит на приём M1 и M3 (и ожидание проверки контакта между ними). */
@@ -60,28 +84,59 @@ class SecureLanChannel(
         const val DATA_IDLE_TIMEOUT_MILLIS = 30_000
     }
 
+    /** Открывает порт с повторами; результат и каждая неудача попадают в журнал, а не глотаются молча. */
+    private suspend fun bindServer(): ServerSocket {
+        var last: Exception? = null
+        for (attempt in 1..bindRetries) {
+            try {
+                val server = ServerSocket(port)
+                serverSocket = server
+                _serverState.value = LanServerState.Listening(port)
+                note("LAN: сервер запущен на порту $port")
+                return server
+            } catch (e: Exception) {
+                last = e
+                note("LAN: не удалось открыть порт $port (${e.javaClass.simpleName}), попытка $attempt/$bindRetries")
+                if (attempt < bindRetries) delay(bindRetryDelayMillis)
+            }
+        }
+        _serverState.value = LanServerState.Failed(last?.javaClass?.simpleName ?: "?")
+        throw last ?: IllegalStateException("не удалось открыть порт $port")
+    }
+
     fun incomingMessages(scope: CoroutineScope): Flow<IncomingMessage> = callbackFlow {
-        val server = ServerSocket(port).also { serverSocket = it }
+        val server = bindServer()
         val job = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val client = try {
                     server.accept()
                 } catch (e: Exception) {
-                    if (server.isClosed) break else continue
+                    if (server.isClosed) break
+                    delay(200) // не крутим цикл вхолостую при устойчивой ошибке accept
+                    continue
                 }
                 if (!LanAddressPolicy.isLocal(client.inetAddress)) { // политика «только локальная сеть»: чужие адреса отсекаются сразу
+                    note("LAN: соединение от ${client.inetAddress?.hostAddress} отклонено — не локальный адрес")
                     runCatching { client.close() }
                     continue
                 }
+                note("LAN: входящее соединение от ${client.inetAddress?.hostAddress}")
                 launch(Dispatchers.IO) {
                     val result = runCatching { processIncomingSocket(client) }.getOrNull()
-                    if (result != null) trySend(result)
+                    if (result != null) {
+                        note("LAN: сообщение получено (${result.plaintext.size} Б)")
+                        trySend(result)
+                    } else {
+                        note("LAN: рукопожатие не принято (неизвестный отправитель или сбой)")
+                    }
                 }
             }
         }
         awaitClose {
             job.cancel()
             server.close()
+            _serverState.value = LanServerState.Stopped
+            note("LAN: сервер остановлен")
         }
     }
 
@@ -140,16 +195,23 @@ class SecureLanChannel(
             // Тело длиннее FramePadding.MAX_PAYLOAD_SIZE даёт IllegalArgumentException и
             // попадает в catch ниже (false) ДО открытия соединения.
             val body = FramePadding.pad(plaintext)
-            if (!LanAddressPolicy.allows(host)) return@withContext false // не локальный адрес или имя хоста: не соединяемся и не резолвим
+            if (!LanAddressPolicy.allows(host)) { // не локальный адрес или имя хоста: не соединяемся и не резолвим
+                note("LAN: отправка на $host:$port отклонена — не локальный адрес")
+                return@withContext false
+            }
             Socket().use { socket ->
                 socketBinder(socket)
                 socket.connect(InetSocketAddress(host, port), timeoutMillis)
-                exchangeOverSocket(socket, remoteStaticX25519, remoteSigningPublicKey, body, timeoutMillis)
+                exchangeOverSocket(socket, remoteStaticX25519, remoteSigningPublicKey, body, timeoutMillis).also {
+                    note(if (it) "LAN: сообщение отправлено → $host:$port" else "LAN: рукопожатие с $host:$port не удалось")
+                }
             }
         } catch (e: SocketTimeoutException) {
+            note("LAN: отправка на $host:$port — таймаут")
             false
         } catch (e: Exception) {
             // Собеседник оффлайн/недостижим — сообщение остаётся в очереди отправителя (п. 3.2).
+            note("LAN: отправка на $host:$port не удалась (${e.javaClass.simpleName}${e.message?.let { ": $it" } ?: ""})")
             false
         }
     }
@@ -214,3 +276,10 @@ class SecureLanChannel(
 }
 
 data class IncomingMessage(val senderStaticX25519: ByteArray, val plaintext: ByteArray)
+
+/** Состояние LAN-сервера ([SecureLanChannel.serverState]). */
+sealed class LanServerState {
+    object Stopped : LanServerState()
+    data class Listening(val port: Int) : LanServerState()
+    data class Failed(val reason: String) : LanServerState()
+}

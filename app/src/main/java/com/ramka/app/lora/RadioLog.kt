@@ -23,6 +23,10 @@ class RadioLog(
     link: SwitchableMeshLink,
     client: MeshtasticClient,
     transport: MeshtasticTransportRepository,
+    lan: com.ramka.network.local.SecureLanChannel,
+    lanDiscovery: com.ramka.network.local.LanDiscoveryService,
+    lanBinder: com.ramka.app.network.LanSocketBinder,
+    lanVisibility: com.ramka.app.discovery.LanVisibilityController,
     private val enabled: Boolean
 ) {
     private val _lines = MutableStateFlow<List<String>>(emptyList())
@@ -46,6 +50,10 @@ class RadioLog(
             scope.launch { link.ble.events.collect { add(it) } }
             scope.launch { client.events.collect { add(it) } }
             scope.launch { transport.diagnostics.collect { add(it) } }
+            scope.launch { lan.events.collect { add(it) } }
+            scope.launch { lanDiscovery.events.collect { add(it) } }
+            scope.launch { lanBinder.events.collect { add(it) } }
+            scope.launch { lanVisibility.enabled.collect { add("LAN: видимость в сети (mDNS) ${if (it) "включена" else "выключена в настройках — анонса не будет"}") } }
             scope.launch { link.mode.collect { add("режим транспорта: ${it.name}") } }
             scope.launch {
                 client.state.collect { s ->
