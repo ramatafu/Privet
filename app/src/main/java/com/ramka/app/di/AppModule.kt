@@ -362,9 +362,12 @@ object AppModule {
         outboxRepository: OutboxRepository,
         processOutbox: ProcessOutboxUseCase,
         policyResolver: com.ramka.domain.model.OutboxPolicyResolver
-    ) = com.ramka.app.outbox.LoraOutboxPump(outboxRepository, processOutbox) { contactId ->
-        policyResolver.policyFor(contactId) is com.ramka.domain.model.OutboxPolicy.Limited
-    }
+    ) = com.ramka.app.outbox.LoraOutboxPump(
+        outbox = outboxRepository,
+        process = processOutbox,
+        // Именованный параметр: trailing-лямбда иначе привязалась бы к последнему параметру (`now`).
+        isLimited = { contactId -> policyResolver.policyFor(contactId) is com.ramka.domain.model.OutboxPolicy.Limited }
+    )
 
     /** Живой прогресс передач файлов (этап 6.4): один на всё приложение — его читают и отправитель, и UI. */
     @Provides
