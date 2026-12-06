@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-private const val LAN_PORT = 48765
+private const val LAN_PORT = com.ramka.network.local.LanDefaults.PORT
 private const val LORA_OWN_NAME = "Privet"
 
 @HiltViewModel

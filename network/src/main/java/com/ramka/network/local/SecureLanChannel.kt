@@ -96,7 +96,11 @@ class SecureLanChannel(
                 return server
             } catch (e: Exception) {
                 last = e
-                note("LAN: не удалось открыть порт $port (${e.javaClass.simpleName}), попытка $attempt/$bindRetries")
+                val busy = e is java.net.BindException && e.message?.contains("in use", ignoreCase = true) == true
+                note(
+                    "LAN: не удалось открыть порт $port (${e.javaClass.simpleName}${e.message?.let { ": $it" } ?: ""}), попытка $attempt/$bindRetries" +
+                        if (busy) " — порт занят другим приложением или второй копией Privet (например, старой Ramka)" else ""
+                )
                 if (attempt < bindRetries) delay(bindRetryDelayMillis)
             }
         }

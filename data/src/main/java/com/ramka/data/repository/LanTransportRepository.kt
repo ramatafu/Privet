@@ -3,6 +3,7 @@ package com.ramka.data.repository
 import com.ramka.domain.model.Contact
 import com.ramka.domain.model.NetworkAddress
 import com.ramka.domain.repository.TransportRepository
+import com.ramka.network.local.LanDefaults
 import com.ramka.network.local.SecureLanChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -25,13 +26,19 @@ class LanTransportRepository(
 
     override suspend fun sendEncryptedPacket(contact: Contact, packet: ByteArray): Boolean {
         val address = contact.lastKnownAddress as? NetworkAddress.Lan ?: return false
-        return secureLanChannel.sendMessage(
-            host = address.host,
-            port = address.port,
-            remoteStaticX25519 = contact.publicKey,
-            remoteSigningPublicKey = contact.signingPublicKey,
-            plaintext = packet
-        )
+        // Контакты, созданные до смены порта, помнят 48765 (QR и mDNS старых сборок): сначала пробуем порт Privet, затем сохранённый.
+        val ports = if (address.port == LanDefaults.LEGACY_PORT) listOf(LanDefaults.PORT, address.port) else listOf(address.port)
+        for (port in ports) {
+            val sent = secureLanChannel.sendMessage(
+                host = address.host,
+                port = port,
+                remoteStaticX25519 = contact.publicKey,
+                remoteSigningPublicKey = contact.signingPublicKey,
+                plaintext = packet
+            )
+            if (sent) return true
+        }
+        return false
     }
 
     /**

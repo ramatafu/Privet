@@ -56,7 +56,7 @@ import kotlinx.coroutines.flow.first
 import java.security.SecureRandom
 import javax.inject.Singleton
 
-private const val LAN_PORT = 48765
+private const val LAN_PORT = com.ramka.network.local.LanDefaults.PORT
 private const val DB_PASSPHRASE_KEY = "db_passphrase"
 
 @Module

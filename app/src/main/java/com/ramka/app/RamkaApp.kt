@@ -68,7 +68,7 @@ class RamkaApp : Application() {
         // mDNS обнаружение
         LanPresenceCoordinator(
             enabled = lanVisibilityController.enabled,
-            register = { name -> lanDiscoveryService.registerService(port = 48765, instanceName = name) },
+            register = { name -> lanDiscoveryService.registerService(port = com.ramka.network.local.LanDefaults.PORT, instanceName = name) },
             unregister = { lanDiscoveryService.unregisterService() },
             discoverPeers = { lanDiscoveryService.discoverPeers() },
             onPeerDiscovered = { peer ->
