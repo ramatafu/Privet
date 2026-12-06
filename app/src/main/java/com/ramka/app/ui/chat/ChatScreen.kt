@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -225,6 +226,7 @@ fun ChatScreen(
 
     // Контекстное меню сообщения (долгое нажатие) и диалоги второго уровня.
     var menuState by remember { mutableStateOf<MessageContextMenuState?>(null) }
+    var linkTarget by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<Message?>(null) }
     var forwardTarget by remember { mutableStateOf<Message?>(null) }
     var infoTarget by remember { mutableStateOf<MessageInfo?>(null) }
@@ -356,6 +358,8 @@ fun ChatScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             menuState = MessageContextMenuState(m, position)
                         },
+                        // Пока открыто контекстное меню (долгое нажатие), тап по ссылке не обрабатываем.
+                        onLinkTap = { url -> if (menuState == null) linkTarget = url },
                         onDismissMenu = { menuState = null },
                         onMenuAction = { action ->
                             val target = message
@@ -429,6 +433,24 @@ fun ChatScreen(
         }
     }
 
+    linkTarget?.let { url ->
+        LinkActionsSheet(
+            url = url,
+            onOpen = {
+                linkTarget = null
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (e: ActivityNotFoundException) {
+                    showMessage("Нет приложения для открытия ссылки")
+                }
+            },
+            onCopy = {
+                linkTarget = null
+                viewModel.copyText(url)
+            },
+            onDismiss = { linkTarget = null }
+        )
+    }
     deleteTarget?.let { target ->
         DeleteMessageDialog(
             message = target,
@@ -469,6 +491,7 @@ private fun MessageBubble(
     onOpenFile: (MessageBody.File) -> Unit,
     menuState: MessageContextMenuState?,
     onLongClick: (Message, Offset) -> Unit,
+    onLinkTap: (String) -> Unit,
     onDismissMenu: () -> Unit,
     onMenuAction: (MessageAction) -> Unit
 ) {
@@ -486,10 +509,18 @@ private fun MessageBubble(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 when (val body = message.body) {
-                    is MessageBody.Text -> Text(
-                        text = body.text,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    is MessageBody.Text -> {
+                        val annotated = remember(body.text) { linkifiedText(body.text) }
+                        val textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onBackground)
+                        if (annotated.getStringAnnotations(URL_TAG, 0, annotated.length).isEmpty()) {
+                            Text(text = body.text, color = MaterialTheme.colorScheme.onBackground)
+                        } else {
+                            // Ссылки подчёркнуты; тап — меню «Открыть / Копировать», сам по себе ничего не открывает.
+                            ClickableText(text = annotated, style = textStyle) { offset ->
+                                annotated.getStringAnnotations(URL_TAG, offset, offset).firstOrNull()?.let { onLinkTap(it.item) }
+                            }
+                        }
+                    }
                     is MessageBody.File -> {
                         // Голосовое — тот же файл, но с плеером вместо имени и размера.
                         val voice = body.asVoice()

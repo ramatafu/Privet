@@ -398,6 +398,11 @@ class ChatViewModel @Inject constructor(
     /** 📋 Копировать: только текст. Содержимое помечено как чувствительное (Android 13+ не показывает его в превью буфера). */
     fun copyMessage(message: Message) {
         val text = (message.body as? MessageBody.Text)?.text ?: return
+        copyText(text)
+    }
+
+    /** Копирует произвольный текст (например, ссылку из сообщения) в буфер; помечается чувствительным, как и текст сообщения. */
+    fun copyText(text: String) {
         val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         val clip = ClipData.newPlainText("message", text)
         clip.description.extras = PersistableBundle().apply {
