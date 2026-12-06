@@ -56,13 +56,26 @@ class LanSocketBinder(context: Context) {
         }
     }
 
-    /** Привязывает [socket] к локальной сети; [IOException], если её нет (например, телефон только в мобильной сети). */
+    /**
+     * Привязывает [socket] к локальной сети; [IOException], если её нет (например, телефон только в мобильной сети).
+     * Если колбэки ещё не сообщили о сети (гонка при старте), берём активную сеть системы, но только когда она Wi-Fi или Ethernet.
+     */
     fun bind(socket: Socket) {
-        val net = networks.entries.sortedByDescending { it.value }.firstOrNull()?.key
+        val net = networks.entries.sortedByDescending { it.value }.firstOrNull()?.key ?: activeLocalNetwork()
             ?: run {
                 note("LAN: нет локальной сети (Wi-Fi/Ethernet) — сокет привязать не к чему")
                 throw IOException("нет локальной сети (Wi-Fi/Ethernet)")
             }
         net.bindSocket(socket)
+    }
+
+    private fun activeLocalNetwork(): Network? {
+        val manager = cm ?: return null
+        val active = manager.activeNetwork ?: return null
+        val caps = manager.getNetworkCapabilities(active) ?: return null
+        val local = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (!local) return null
+        note("LAN: сети из колбэков ещё нет — использую активную Wi-Fi/Ethernet ($active)")
+        return active
     }
 }

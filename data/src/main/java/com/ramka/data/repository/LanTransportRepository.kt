@@ -6,7 +6,9 @@ import com.ramka.domain.repository.TransportRepository
 import com.ramka.network.local.SecureLanChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 
 /**
  * Тонкий адаптер domain.TransportRepository поверх [SecureLanChannel] (этап 1 —
@@ -17,7 +19,8 @@ import kotlinx.coroutines.flow.map
  */
 class LanTransportRepository(
     private val secureLanChannel: SecureLanChannel,
-    private val serverScope: CoroutineScope
+    private val serverScope: CoroutineScope,
+    private val restartDelayMillis: Long = 10_000L
 ) : TransportRepository {
 
     override suspend fun sendEncryptedPacket(contact: Contact, packet: ByteArray): Boolean {
@@ -31,6 +34,12 @@ class LanTransportRepository(
         )
     }
 
+    /**
+     * Приём по LAN. Если сервер не смог открыть порт или упал, через [restartDelayMillis] поднимаем его снова, а не оставляем канал
+     * мёртвым до перезапуска приложения (причину видно в журнале: `LAN: не удалось открыть порт …`). Отмена потока не повторяется.
+     */
     override fun incomingPackets(): Flow<Pair<ByteArray, ByteArray>> =
-        secureLanChannel.incomingMessages(serverScope).map { it.senderStaticX25519 to it.plaintext }
+        secureLanChannel.incomingMessages(serverScope)
+            .retryWhen { _, _ -> delay(restartDelayMillis); true }
+            .map { it.senderStaticX25519 to it.plaintext }
 }
