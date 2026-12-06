@@ -43,4 +43,16 @@ class LoraFragmentationTest {
     @Test fun `text exactly at the limit still fits`() {
         assertEquals(limits.maxFragments, frames("a".repeat(limits.maxTextBytes)).size)
     }
+
+    @Test fun `772 bytes of text go out as six frames within the frame limit and reassemble`() {
+        val text = "я".repeat(386) // 772 Б UTF-8
+        assertEquals(772, text.toByteArray().size)
+        val frames = frames(text)
+        assertEquals(6, frames.size)
+        assertTrue(frames.all { it.inner.size + limits.frameOverheadBytes <= limits.maxFrameBytes })
+        val r = LoraReassembler({ 0L })
+        var stream: ByteArray? = null
+        for (f in frames.shuffled(java.util.Random(7))) stream = r.offer("c", envelope.decode(f.type, f.inner) as LoraDecoded.Fragment) ?: stream
+        assertEquals(AppMessage.Text(id, text), envelope.assemble(requireNotNull(stream)))
+    }
 }

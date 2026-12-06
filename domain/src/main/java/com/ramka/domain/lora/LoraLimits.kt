@@ -33,7 +33,8 @@ data class LoraLimits(
     companion object {
         const val DEFAULT_MAX_FRAME_BYTES = 200
         const val FRAME_OVERHEAD_BYTES = 42
-        const val DEFAULT_MAX_FRAGMENTS = 4
+        /** 6 кадров по 152 Б данных: до 896 Б текста (≈ 440 символов кириллицы). Каждый кадр — отдельная передача в эфире, поэтому предел конечен. */
+        const val DEFAULT_MAX_FRAGMENTS = 6
         const val MAX_FRAGMENTS_IN_FORMAT = 16
 
         const val MESSAGE_ID_BYTES = 16
