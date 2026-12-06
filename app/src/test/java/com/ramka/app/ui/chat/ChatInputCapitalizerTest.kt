@@ -69,6 +69,10 @@ class ChatInputCapitalizerTest {
         assertEquals("Привет. Мир", ChatInputCapitalizer.apply("Привет. ир", "Привет. мир"))
     }
 
+    @Test fun `a space typed inside the text does not turn the neighbour word into a link`() {
+        assertEquals("Hello x@y.com", ChatInputCapitalizer.apply("Hellox@y.com", "Hello x@y.com"))
+    }
+
     @Test fun `length never changes so the cursor stays put`() {
         val typed = ChatInputCapitalizer.apply("а. ", "а. б")
         assertEquals("а. Б", typed)

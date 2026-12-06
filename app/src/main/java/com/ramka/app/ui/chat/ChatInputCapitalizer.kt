@@ -53,6 +53,8 @@ object ChatInputCapitalizer {
      * а его первая буква заглавная — делаем её строчной. Так «H» в начале сообщения, поставленная до того, как стало видно «http://…», откатывается.
      */
     private fun lowercaseLinkOrEmailStart(text: String, typedIndex: Int): String {
+        // Пробел разделяет слова: «слово» вокруг него охватило бы два соседних и ошибочно сочло бы одно из них ссылкой.
+        if (text[typedIndex].isWhitespace()) return text
         var start = typedIndex
         while (start > 0 && !text[start - 1].isWhitespace()) start--
         var end = typedIndex + 1
