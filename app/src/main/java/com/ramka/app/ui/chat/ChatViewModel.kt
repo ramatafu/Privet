@@ -95,7 +95,7 @@ class ChatViewModel @Inject constructor(
     private val attemptDelivery = AttemptDeliveryUseCase(contactRepository, transportRepository)
     private val sendMessageUseCase = SendMessageUseCase(
         contactRepository, messageRepository, outboxRepository, attemptDelivery, outboxPolicyResolver
-    ) { loraTransport.lastFailureReason }
+    ) { loraTransport.lastFailure }
     private val saveSelfNote = SaveSelfNoteUseCase(messageRepository)
 
     /** Тап по ✗: вернуть недоставленное сообщение в очередь (статус SENDING, попытки с нуля). */

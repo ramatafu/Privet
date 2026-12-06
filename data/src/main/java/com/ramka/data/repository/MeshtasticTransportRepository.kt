@@ -9,6 +9,7 @@ import com.ramka.domain.lora.LoraDecoded
 import com.ramka.domain.lora.LoraEncodeResult
 import com.ramka.domain.lora.LoraEnvelope
 import com.ramka.domain.lora.LoraReassembler
+import com.ramka.domain.model.DeliveryFailure
 import com.ramka.domain.lora.RadioPacket
 import com.ramka.domain.lora.RadioSendResult
 import com.ramka.domain.lora.RadioState
@@ -56,11 +57,14 @@ class MeshtasticTransportRepository(
     /** Ход обработки кадров (без содержимого сообщений и имён): для журнала dev-экрана «Радио». Дублируется в [log]. */
     val diagnostics: SharedFlow<String> = _diagnostics
 
-    /** Причина последней неудачной отправки (для `lastError` в Outbox); `null`, если последняя отправка удалась. */
-    @Volatile var lastFailureReason: String? = null
+    /** Причина последней неудачной отправки (для `lastError` в Outbox и решения «повторять ли»); `null`, если последняя отправка удалась. */
+    @Volatile var lastFailure: DeliveryFailure? = null
         private set
 
-    private fun fail(reason: String) { lastFailureReason = reason; note("LoRa: $reason") }
+    private fun fail(reason: String, permanent: Boolean = false) {
+        lastFailure = DeliveryFailure(reason, permanent)
+        note("LoRa: $reason" + if (permanent) " — повтор не поможет" else "")
+    }
 
     private fun note(text: String) {
         _diagnostics.tryEmit(text)
@@ -80,11 +84,11 @@ class MeshtasticTransportRepository(
     }
 
     override suspend fun sendEncryptedPacket(contact: Contact, packet: ByteArray): Boolean {
-        lastFailureReason = null
+        lastFailure = null
         val frames = when (val encoded = envelope.encode(packet)) {
             is LoraEncodeResult.Ok -> encoded.frames
-            is LoraEncodeResult.Unsupported -> { fail("пакет не передаётся (${encoded.reason})"); return false }
-            is LoraEncodeResult.TooLong -> { fail("текст ${encoded.textBytes} Б длиннее лимита ${encoded.maxTextBytes} Б"); return false }
+            is LoraEncodeResult.Unsupported -> { fail("пакет не передаётся (${encoded.reason})", permanent = true); return false }
+            is LoraEncodeResult.TooLong -> { fail("текст ${encoded.textBytes} Б длиннее лимита ${encoded.maxTextBytes} Б", permanent = true); return false }
         }
         return sendFrames(contact, frames)
     }

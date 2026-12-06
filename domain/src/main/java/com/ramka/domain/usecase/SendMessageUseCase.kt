@@ -21,8 +21,8 @@ class SendMessageUseCase(
     private val attemptDelivery: AttemptDeliveryUseCase,
     /** Политика повторов по контакту; по умолчанию прежняя (бесконечный backoff). */
     private val policyResolver: OutboxPolicyResolver = OutboxPolicyResolver.BACKOFF,
-    /** Причина последней неудачи транспорта (для Outbox); по умолчанию неизвестна. */
-    private val failureReason: () -> String? = { null }
+    /** Причина последней неудачи транспорта (для Outbox); по умолчанию неизвестна. Читается только после неудачной попытки. */
+    private val failure: () -> DeliveryFailure? = { null }
 ) {
     suspend operator fun invoke(contactId: String, text: String, nowEpochMillis: Long = System.currentTimeMillis()): Message {
         requireNotNull(contactRepository.getContact(contactId)) {
@@ -59,12 +59,13 @@ class SendMessageUseCase(
         else {
             val policy = policyResolver.policyFor(contactId)
             if (policy is OutboxPolicy.Limited) {
-                if (policy.maxAttempts <= 1) {
+                val why = failure()
+                if (why?.permanent == true || policy.maxAttempts <= 1) {
                     messageRepository.updateStatus(message.localId, MessageStatus.FAILED)
                     outboxRepository.remove(message.localId)
                     return message.copy(status = MessageStatus.FAILED)
                 }
-                outboxRepository.recordFailedAttempt(message.localId, 1, nowEpochMillis + policy.retryDelayMs, failureReason())
+                outboxRepository.recordFailedAttempt(message.localId, 1, nowEpochMillis + policy.retryDelayMs, why?.reason)
             }
         }
 

@@ -2,6 +2,7 @@ package com.ramka.domain.usecase
 
 import com.ramka.domain.model.AppMessage
 import com.ramka.domain.model.Contact
+import com.ramka.domain.model.DeliveryFailure
 import com.ramka.domain.model.Message
 import com.ramka.domain.model.MessageBody
 import com.ramka.domain.model.MessageStatus
@@ -50,10 +51,14 @@ class LoraOutboxPolicyTest {
     private class ScriptedTransport(var up: Boolean) : TransportRepository {
         var attempts = 0
         val sentTexts = mutableListOf<String>()
-        var lastFailure: String? = null
+        var permanent = false
+        var lastFailure: DeliveryFailure? = null
         override suspend fun sendEncryptedPacket(contact: Contact, packet: ByteArray): Boolean {
             attempts++
-            if (!up) { lastFailure = "нода не подключена"; return false }
+            if (!up) {
+                lastFailure = if (permanent) DeliveryFailure("текст длиннее лимита", permanent = true) else DeliveryFailure("нода не подключена")
+                return false
+            }
             (AppMessage.decode(packet) as? AppMessage.Text)?.let { sentTexts += it.text }
             lastFailure = null
             return true
@@ -168,5 +173,26 @@ class LoraOutboxPolicyTest {
         assertEquals(t0 + 100, entry.nextAttemptAtEpochMillis)
 
         assertFalse("повтор не нужен, если сообщение не FAILED", retry(id, t0 + 200))
+    }
+
+    @Test fun `a permanent failure fails the message at once without retries`() = runBlocking {
+        val rig = Rig(up = false, policy = OutboxPolicy.Limited())
+        rig.transport.permanent = true
+        val id = rig.send("c1", "слишком длинный", t0).localId
+        assertEquals(1, rig.transport.attempts)
+        assertEquals(MessageStatus.FAILED, rig.status(id))
+        assertTrue(rig.outbox.entries.isEmpty())
+        rig.process.processDueLimited(t0 + 60_000)
+        assertEquals(1, rig.transport.attempts)
+    }
+
+    @Test fun `a permanent failure found on a retry stops further attempts`() = runBlocking {
+        val rig = Rig(up = false, policy = OutboxPolicy.Limited())
+        val id = rig.send("c1", "x", t0).localId // обычная неудача: попытка 1
+        rig.transport.permanent = true
+        rig.process.processDueLimited(t0 + 5_000) // попытка 2: теперь неудача постоянная
+        assertEquals(2, rig.transport.attempts)
+        assertEquals(MessageStatus.FAILED, rig.status(id))
+        assertNull(rig.outbox.entries[id])
     }
 }

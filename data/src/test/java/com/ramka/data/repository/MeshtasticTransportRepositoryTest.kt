@@ -173,6 +173,26 @@ class MeshtasticTransportRepositoryTest {
     }
 
     @Test
+    fun `text beyond the fragment limit is refused as a permanent failure and nothing is sent`() = runBlocking {
+        val (a, _) = pairedDevices()
+        val tooLong = "я".repeat(LoraLimits().maxTextBytes) // в байтах UTF-8 вдвое больше лимита
+        assertFalse(a.repo.sendEncryptedPacket(a.directory.list[0], text(idA, tooLong)))
+        assertTrue(a.radio.sent.isEmpty())
+        assertEquals(true, a.repo.lastFailure?.permanent)
+    }
+
+    @Test
+    fun `772 bytes of text go out as six frames and arrive assembled`() = runBlocking {
+        val (a, b) = pairedDevices()
+        val long = "я".repeat(386) // 772 Б
+        assertTrue(a.repo.sendEncryptedPacket(a.directory.list[0], text(idA, long)))
+        assertEquals(6, a.radio.sent.size)
+        assertTrue(a.radio.sent.all { it.second.size <= LoraLimits().maxFrameBytes })
+        val got = b.radio.deliverTo(b.repo)
+        assertEquals(AppMessage.Text(idA, long), AppMessage.decode(got.single().second))
+    }
+
+    @Test
     fun `fragments arriving out of order are assembled`() = runBlocking {
         val (a, b) = pairedDevices()
         val long = "ж".repeat(200)

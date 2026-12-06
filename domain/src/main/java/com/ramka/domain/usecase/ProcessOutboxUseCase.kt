@@ -1,6 +1,7 @@
 package com.ramka.domain.usecase
 
 import com.ramka.domain.model.AppMessage
+import com.ramka.domain.model.DeliveryFailure
 import com.ramka.domain.model.MessageBody
 import com.ramka.domain.model.MessageStatus
 import com.ramka.domain.model.OutboxEntry
@@ -32,7 +33,7 @@ class ProcessOutboxUseCase(
     /** Политика повторов по контакту (LoRa: ограниченное число попыток). По умолчанию — прежнее поведение. */
     private val policyResolver: OutboxPolicyResolver = OutboxPolicyResolver.BACKOFF,
     /** Причина последней неудачи транспорта: сохраняется в записи Outbox как `lastError`. */
-    private val failureReason: () -> String? = { null }
+    private val failure: () -> DeliveryFailure? = { null }
 ) {
     /** Сообщения, которые обрабатываются прямо сейчас: параллельные вызовы не отправят одно и то же дважды. */
     private val inFlight = HashSet<String>()
@@ -108,10 +109,12 @@ class ProcessOutboxUseCase(
             outboxRepository.remove(entry.messageLocalId)
         } else if (!forced) {
             val nextAttemptCount = entry.attemptCount + 1
-            val reason = failureReason()
+            val why = failure()
+            val reason = why?.reason
             val policy = policyResolver.policyFor(entry.contactId)
             if (policy is OutboxPolicy.Limited) {
-                if (nextAttemptCount >= policy.maxAttempts) {
+                // Постоянная неудача (например, текст длиннее лимита) повторами не лечится: сразу FAILED, без трёх бесполезных попыток.
+                if (why?.permanent == true || nextAttemptCount >= policy.maxAttempts) {
                     // Попытки исчерпаны: не копим вечную очередь на медленном канале. Дальше — только по просьбе пользователя.
                     messageRepository.updateStatus(entry.messageLocalId, MessageStatus.FAILED)
                     outboxRepository.remove(entry.messageLocalId)

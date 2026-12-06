@@ -63,7 +63,7 @@ class LoraEnvelopeTest {
     }
 
     @Test
-    fun `maximum text is exactly four fragments and roundtrips`() {
+    fun `maximum text is exactly the maximum number of fragments and roundtrips`() {
         val text = "я".repeat(limits.maxTextBytes / 2)
         val frames = ok(encode(AppMessage.Text(id, text)))
         assertTrue(frames.size in 2..limits.maxFragments)

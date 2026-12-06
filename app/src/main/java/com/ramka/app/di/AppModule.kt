@@ -354,7 +354,7 @@ object AppModule {
         loraTransport: MeshtasticTransportRepository
     ): ProcessOutboxUseCase = ProcessOutboxUseCase(
         outboxRepository, messageRepository, attemptDelivery, jitter, policyResolver
-    ) { loraTransport.lastFailureReason }
+    ) { loraTransport.lastFailure }
 
     @Provides
     @Singleton
