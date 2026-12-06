@@ -25,12 +25,35 @@ class RadioViewModel @Inject constructor(
     private val client: MeshtasticClient,
     private val pairing: LoraPairingService,
     private val radioLog: com.ramka.app.lora.RadioLog,
-    private val scanner: com.ramka.app.ble.BleScanner
+    private val scanner: com.ramka.app.ble.BleScanner,
+    private val lan: com.ramka.network.local.SecureLanChannel,
+    private val keyManager: com.ramka.crypto.keys.KeyManager
 ) : ViewModel() {
 
     val mode: StateFlow<RadioMode> = link.mode
     val radioState: StateFlow<RadioState> = (client as RadioTransport).state
     val nodes: StateFlow<Map<String, MeshNode>> = client.nodes
+
+    // --- LAN ---
+    val lanServerState: StateFlow<com.ramka.network.local.LanServerState> = lan.serverState
+
+    private val _lanAddress = MutableStateFlow(com.ramka.network.local.LanAddressUtil.getLocalIpv4Address())
+
+    /** Наш адрес в локальной сети (Wi-Fi/Ethernet); `null`, если телефон не в локальной сети. */
+    val lanAddress: StateFlow<String?> = _lanAddress.asStateFlow()
+
+    private val _lanInviteText = MutableStateFlow<String?>(null)
+    val lanInviteText: StateFlow<String?> = _lanInviteText.asStateFlow()
+
+    /** QR LAN-приглашения: ключи этого телефона + адрес и порт сервера. Второй телефон сканирует его через «+» → «Добавить контакт (QR)». */
+    fun showLanQr() {
+        val host = com.ramka.network.local.LanAddressUtil.getLocalIpv4Address()
+        _lanAddress.value = host
+        if (host == null) { say("LAN: нет адреса в локальной сети — подключите Wi-Fi"); _lanInviteText.value = null; return }
+        val identity = keyManager.getOrCreateIdentity()
+        _lanInviteText.value = com.ramka.network.protocol.InviteCodec.createForSelf(identity.x25519Public, identity.ed25519Public, host, lan.listenPort)
+        say("LAN: QR создан для $host:${lan.listenPort}")
+    }
 
     // --- BLE ---
     val bleState: StateFlow<com.ramka.app.ble.BleState> = link.ble.state
@@ -79,7 +102,7 @@ class RadioViewModel @Inject constructor(
     fun showQr() {
         val text = pairing.createInviteText(OWN_NAME)
         _inviteText.value = text
-        say(if (text == null) "Нода не подключена: выберите SimMeshLink" else "QR создан")
+        say(if (text == null) "LoRa-QR: нода не подключена (выберите SimMeshLink или BleMeshLink). QR для LAN — в режиме LAN" else "LoRa-QR создан")
     }
 
     fun onQrScanned(text: String) = viewModelScope.launch {

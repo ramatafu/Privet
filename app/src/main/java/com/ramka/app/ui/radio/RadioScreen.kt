@@ -29,6 +29,7 @@ import com.ramka.app.mesh.RadioMode
 import com.ramka.app.ui.qr.PortraitCaptureActivity
 import com.ramka.app.ui.qr.QrCodeImage
 import com.ramka.domain.lora.RadioState
+import com.ramka.network.local.LanServerState
 
 /** dev-экран «Радио». Маршрут регистрируется только при `BuildConfig.DEBUG` (см. RamkaNavHost). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,6 +40,9 @@ fun RadioScreen(onBack: () -> Unit, viewModel: RadioViewModel = hiltViewModel())
     val nodes by viewModel.nodes.collectAsState()
     val invite by viewModel.inviteText.collectAsState()
     val log by viewModel.log.collectAsState()
+    val lanState by viewModel.lanServerState.collectAsState()
+    val lanAddress by viewModel.lanAddress.collectAsState()
+    val lanInvite by viewModel.lanInviteText.collectAsState()
     val bleState by viewModel.bleState.collectAsState()
     val bleScanning by viewModel.bleScanning.collectAsState()
     val bleNodes by viewModel.bleNodes.collectAsState()
@@ -126,6 +130,26 @@ fun RadioScreen(onBack: () -> Unit, viewModel: RadioViewModel = hiltViewModel())
             if (nodes.isEmpty()) Text("—", color = MaterialTheme.colorScheme.secondary)
             nodes.values.forEach { n -> Text("${n.nodeId}  ${n.longName ?: ""} ${n.shortName?.let { "($it)" } ?: ""}") }
 
+            if (mode == RadioMode.LAN) {
+                HorizontalDivider()
+                Text("LAN", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when (val s = lanState) {
+                        is LanServerState.Listening -> "Сервер слушает порт ${s.port} · адрес ${lanAddress ?: "нет Wi-Fi"}"
+                        LanServerState.Stopped -> "Сервер не запущен"
+                        is LanServerState.Failed -> "Сервер не запустился: ${s.reason} (повтор каждые 10 с, см. журнал)"
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "Это не веб-сервер: порт говорит на защищённом протоколе приложения, браузером его не проверить. " +
+                        "Чтобы добавить контакт, второй телефон сканирует QR: «+» → «Добавить контакт (QR)».",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary
+                )
+                Button(onClick = viewModel::showLanQr, modifier = Modifier.fillMaxWidth()) { Text("Показать QR (LAN)") }
+                lanInvite?.let { QrCodeImage(it) }
+            }
+
             if (mode == RadioMode.BLE_MESH) {
                 HorizontalDivider()
                 Text("Подключить ноду (BLE)", style = MaterialTheme.typography.titleMedium)
@@ -163,7 +187,7 @@ fun RadioScreen(onBack: () -> Unit, viewModel: RadioViewModel = hiltViewModel())
             }
 
             HorizontalDivider()
-            Button(onClick = viewModel::showQr, modifier = Modifier.fillMaxWidth()) { Text("Показать QR") }
+            Button(onClick = viewModel::showQr, modifier = Modifier.fillMaxWidth()) { Text("Показать LoRa-QR") }
             invite?.let {
                 QrCodeImage(it)
                 OutlinedButton(onClick = viewModel::simScansMyQr, modifier = Modifier.fillMaxWidth()) { Text("Sim сканирует мой QR (привет → контакт)") }
