@@ -149,7 +149,8 @@ class ChatViewModel @Inject constructor(
     var draftText by mutableStateOf("")
         private set
 
-    fun onDraftChanged(text: String) { draftText = text }
+    /** Изменение текста в поле ввода. Автокапитализация — [ChatInputCapitalizer] (набор по одному символу; ссылки и почта не трогаются). */
+    fun onDraftChanged(text: String) { draftText = ChatInputCapitalizer.apply(draftText, text) }
 
     // ---------------- Голосовые сообщения ----------------
 
