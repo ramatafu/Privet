@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.merge
 /**
  * Выбирает транспорт для контакта. Порядок (при неудаче — следующий):
  * 1. локальная сеть (LAN/mDNS) — если у контакта есть LAN-адрес;
- * 2. LoRa/Meshtastic — если [lora] задан; сам транспорт вернёт `false`, когда ноды нет, у контакта нет nodeId/пары или пакет по LoRa не передаётся.
+ * 2. LoRa/Meshtastic — если [lora] задан И у контакта есть `nodeId` (LoRa-пара). Контакт только для LAN (есть адрес, нет `nodeId`) по LoRa не пробуется:
+ *    пара и ключи там появляются отдельно (QR LoRa), а лишняя попытка лишь затирала бы причину настоящей неудачи LAN.
  *
  * `false` оставляет сообщение в Outbox, дальше работает backoff. Приём: потоки LAN и LoRa объединяются; сбой потока одного канала не
  * обрывает приём по другому.
@@ -29,7 +30,7 @@ class CompositeTransportRepository(
         if (contact.lastKnownAddress is NetworkAddress.Lan && lan.trySend(contact, packet)) {
             return used(contact, TransportChannel.LOCAL_WIFI)
         }
-        if (lora != null && lora.trySend(contact, packet)) {
+        if (lora != null && contact.nodeId != null && lora.trySend(contact, packet)) {
             return used(contact, TransportChannel.LORA)
         }
         onChannelUsed(contact.localId, null)

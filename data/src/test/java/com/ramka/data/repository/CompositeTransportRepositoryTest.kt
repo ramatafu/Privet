@@ -32,9 +32,10 @@ class CompositeTransportRepositoryTest {
         override fun incomingPackets(): Flow<Pair<ByteArray, ByteArray>> = incoming
     }
 
-    private fun contact(address: NetworkAddress?) = Contact(
+    /** По умолчанию контакт «двухканальный»: есть nodeId (LoRa-пара). Для контакта только LAN передаём `nodeId = null`. */
+    private fun contact(address: NetworkAddress?, nodeId: String? = "!aaaaaaaa") = Contact(
         localId = "c1", alias = "a", publicKey = ByteArray(32), signingPublicKey = ByteArray(32),
-        lastKnownAddress = address, verification = KeyVerificationStatus.UNVERIFIED, addedAtEpochDay = 0
+        lastKnownAddress = address, verification = KeyVerificationStatus.UNVERIFIED, addedAtEpochDay = 0, nodeId = nodeId
     )
 
     private val lanAddress = NetworkAddress.Lan("192.168.1.5", 48765)
@@ -78,6 +79,27 @@ class CompositeTransportRepositoryTest {
         assertEquals(1, lan.calls)
         assertEquals(1, lora.calls)
         assertEquals(listOf<TransportChannel?>(TransportChannel.LORA), used)
+    }
+
+    @Test
+    fun `контакт только для LAN не пробуется по LoRa даже при неудаче LAN`() {
+        val lan = FakeTransport(false)
+        val lora = FakeTransport(true)
+        val used = mutableListOf<TransportChannel?>()
+        val c = CompositeTransportRepository(lan, lora) { _, ch -> used += ch }
+        assertFalse(send(c, contact(lanAddress, nodeId = null)))
+        assertEquals(1, lan.calls)
+        assertEquals(0, lora.calls)
+        assertEquals(listOf<TransportChannel?>(null), used)
+    }
+
+    @Test
+    fun `контакт без LAN-адреса и без nodeId никуда не отправляется`() {
+        val lan = FakeTransport(true)
+        val lora = FakeTransport(true)
+        assertFalse(send(CompositeTransportRepository(lan, lora), contact(null, nodeId = null)))
+        assertEquals(0, lan.calls)
+        assertEquals(0, lora.calls)
     }
 
     @Test
