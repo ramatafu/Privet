@@ -194,8 +194,14 @@ fun ChatScreen(
         }
     }
 
+    // «Новое сообщение ↓»: показывается, если пришло входящее, пока пользователь читает историю выше; уходит, когда он снова внизу.
+    var hasNewBelow by remember { mutableStateOf(false) }
+    var knownMessageCount by remember { mutableStateOf(0) }
+    LaunchedEffect(stickToBottom) { if (stickToBottom) hasNewBelow = false }
+
     val newest = messages.lastOrNull()
-    LaunchedEffect(newest?.localId) {
+    // Ключ включает размер списка: удаление не последнего сообщения тоже должно обновить счётчик «известных» сообщений.
+    LaunchedEffect(newest?.localId, messages.size) {
         if (!hasInitialScroll) {
             // Первоначальная загрузка: баннер без ключа не якорит позицию, поэтому список после
             // вставки сообщений уже стоит на индексе 0 (самое новое внизу). Страховочный скролл
@@ -205,11 +211,16 @@ fun ChatScreen(
                 hasInitialScroll = true
             }
         } else {
-            // Новые сообщения: скроллим, только если пользователь внизу или это своё сообщение
-            if (newest != null && (stickToBottom || newest.direction == MessageDirection.OUTGOING)) {
-                listState.scrollToItem(0)
+            // Новые сообщения. Появление нового — это рост списка: удаление последнего сообщения «новым» не считаем.
+            val grew = messages.size > knownMessageCount
+            if (newest != null && grew) {
+                when (ChatScrollPolicy.onNewMessage(newest.direction == MessageDirection.OUTGOING, stickToBottom)) {
+                    ChatScrollPolicy.Action.SCROLL_TO_BOTTOM -> listState.scrollToItem(0)
+                    ChatScrollPolicy.Action.SHOW_NEW_MESSAGE_INDICATOR -> hasNewBelow = true
+                }
             }
         }
+        knownMessageCount = messages.size
     }
 
     // Контекстное меню сообщения (долгое нажатие) и диалоги второго уровня.
@@ -320,11 +331,10 @@ fun ChatScreen(
                 .padding(padding)
                 .imePadding()
         ) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 reverseLayout = true
             ) {
@@ -368,6 +378,23 @@ fun ChatScreen(
                 item(contentType = "encryption_banner") {
                     EncryptionInfoBanner()
                 }
+            }
+            if (hasNewBelow) {
+                Surface(
+                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                    shape = RoundedCornerShape(50),
+                    color = RamkaAccent,
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = "Новое сообщение ↓",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
             }
             // Snackbar в потоке Column: показывается над полем ввода и не перекрывается клавиатурой.
             SnackbarHost(snackbarHostState)
