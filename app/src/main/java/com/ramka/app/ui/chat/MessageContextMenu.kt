@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,6 +60,7 @@ import com.ramka.domain.model.ContactConstants
 import com.ramka.domain.model.Message
 import com.ramka.domain.model.MessageBody
 import com.ramka.domain.model.MessageDirection
+import com.ramka.domain.model.MessageStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,6 +109,17 @@ fun Modifier.messageLongPress(onLongPress: (Offset) -> Unit): Modifier {
     }
 }
 
+/**
+ * Какие действия предлагает меню (L7, минимализм): текст можно копировать; «Удалить» — только у СВОИХ сообщений и только у себя
+ * (у собеседника сообщение остаётся: сети нет, стереть чужое нечем). Пересылки и «информации» в меню нет. Файл, который ещё передаётся,
+ * удалить нельзя. Чистая функция — проверяется тестами.
+ */
+fun menuActionsFor(message: Message): List<MessageAction> = buildList {
+    if (message.body is MessageBody.Text) add(MessageAction.Copy)
+    val sendingFile = message.body is MessageBody.File && message.status == MessageStatus.SENDING
+    if (message.direction == MessageDirection.OUTGOING && !sendingFile) add(MessageAction.Delete)
+}
+
 private data class MenuEntry(val icon: ImageVector, val title: String, val action: MessageAction)
 
 /**
@@ -119,12 +132,18 @@ fun MessageContextMenu(
     onDismiss: () -> Unit,
     onAction: (MessageAction) -> Unit
 ) {
-    val isText = state.message.body is MessageBody.Text
-    val entries = buildList {
-        if (isText) add(MenuEntry(Icons.Filled.ContentCopy, "Копировать", MessageAction.Copy))
-        if (isText) add(MenuEntry(Icons.Filled.Share, "Переслать", MessageAction.Forward))
-        add(MenuEntry(Icons.Filled.Delete, "Удалить", MessageAction.Delete))
-        add(MenuEntry(Icons.Filled.Info, "Информация", MessageAction.Info))
+    val entries = menuActionsFor(state.message).map { action ->
+        when (action) {
+            MessageAction.Copy -> MenuEntry(Icons.Filled.ContentCopy, "Копировать", action)
+            MessageAction.Delete -> MenuEntry(Icons.Filled.Delete, "Удалить", action)
+            MessageAction.Forward -> MenuEntry(Icons.Filled.Share, "Переслать", action)
+            MessageAction.Info -> MenuEntry(Icons.Filled.Info, "Информация", action)
+        }
+    }
+    // Нечего предложить (например, входящий файл или голосовое): меню не показываем.
+    if (entries.isEmpty()) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
     }
     val marginPx = with(LocalDensity.current) { 8.dp.roundToPx() }
     val provider = remember(state.position, marginPx) {
