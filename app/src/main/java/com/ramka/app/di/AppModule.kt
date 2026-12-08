@@ -196,15 +196,41 @@ object AppModule {
     fun provideBleScanner(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context, appScope: CoroutineScope) =
         com.ramka.app.ble.BleScanner(ctx, appScope)
 
+    /**
+     * Нода по Wi-Fi (TCP 4403). Сокеты привязываются к локальной сети ([com.ramka.app.network.LanSocketBinder], как у LAN-канала),
+     * адрес проверяется на «только локальный» внутри самого [com.ramka.network.mesh.TcpMeshLink].
+     */
+    @Provides
+    @Singleton
+    fun provideTcpMeshLink(appScope: CoroutineScope, binder: com.ramka.app.network.LanSocketBinder) =
+        com.ramka.network.mesh.TcpMeshLink(appScope, connector = { host, port, timeoutMs ->
+            val socket = java.net.Socket()
+            try {
+                binder.bind(socket)
+                socket.connect(java.net.InetSocketAddress(host, port), timeoutMs)
+                socket
+            } catch (e: java.io.IOException) {
+                socket.close()
+                throw e
+            }
+        })
+
+    /** Поиск ноды Meshtastic в Wi-Fi по mDNS (`_meshtastic._tcp`) для экрана «Подключить ноду (Wi-Fi)». */
+    @Provides
+    @Singleton
+    fun provideMeshtasticMdnsDiscovery(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context, appScope: CoroutineScope) =
+        com.ramka.app.mesh.MeshtasticMdnsDiscovery(ctx, appScope)
+
     @Provides
     @Singleton
     fun provideSwitchableMeshLink(
         appScope: CoroutineScope,
         sim: com.ramka.network.mesh.SimMeshLink,
-        ble: com.ramka.app.ble.BleMeshLink
-    ) = com.ramka.app.mesh.SwitchableMeshLink(appScope, sim, ble)
+        ble: com.ramka.app.ble.BleMeshLink,
+        tcp: com.ramka.network.mesh.TcpMeshLink
+    ) = com.ramka.app.mesh.SwitchableMeshLink(appScope, sim, ble, tcp)
 
-    /** Источник связи с нодой. Режим по умолчанию — LAN (радио не подключено); LAN / SimMeshLink / BleMeshLink переключаются в [com.ramka.app.mesh.SwitchableMeshLink]. */
+    /** Источник связи с нодой. Режим по умолчанию — LAN (радио не подключено); LAN / SimMeshLink / BleMeshLink / TcpMeshLink переключаются в [com.ramka.app.mesh.SwitchableMeshLink]. */
     @Provides
     @Singleton
     fun provideMeshLink(switchable: com.ramka.app.mesh.SwitchableMeshLink): MeshLink = switchable

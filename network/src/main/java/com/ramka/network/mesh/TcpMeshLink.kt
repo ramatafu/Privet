@@ -176,7 +176,7 @@ class TcpMeshLink(
                     opened = Session(holder.get()!!)
                     true
                 } catch (e: IOException) {
-                    note("не вышло: ${e.javaClass.simpleName}")
+                    note("не вышло: ${e.javaClass.simpleName}: ${e.message}")
                     false
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     runCatching { holder.get()?.close() }
