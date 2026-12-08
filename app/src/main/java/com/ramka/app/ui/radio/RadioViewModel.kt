@@ -71,6 +71,11 @@ class RadioViewModel @Inject constructor(
 
     val bleDeviceName: StateFlow<String?> = link.ble.deviceName
 
+    // --- Wi-Fi (TcpMeshLink): подключение — на отдельном экране «Подключить ноду (Wi-Fi)», здесь только состояние ---
+    val tcpState: StateFlow<com.ramka.network.mesh.TcpState> = link.tcp.state
+    val tcpTarget: StateFlow<String?> = link.tcp.target
+    val tcpError: StateFlow<com.ramka.network.mesh.TcpError?> = link.tcp.error
+
     fun startScan() { say("ble: поиск нод Meshtastic"); scanner.start() }
     fun stopScan() = scanner.stop()
     fun connectBle(node: com.ramka.app.ble.BleNode) {
@@ -102,7 +107,7 @@ class RadioViewModel @Inject constructor(
     fun showQr() {
         val text = pairing.createInviteText(OWN_NAME)
         _inviteText.value = text
-        say(if (text == null) "LoRa-QR: нода не подключена (выберите SimMeshLink или BleMeshLink). QR для LAN — в режиме LAN" else "LoRa-QR создан")
+        say(if (text == null) "LoRa-QR: нода не подключена (выберите SimMeshLink, BleMeshLink или TcpMeshLink). QR для LAN — в режиме LAN" else "LoRa-QR создан")
     }
 
     fun onQrScanned(text: String) = viewModelScope.launch {

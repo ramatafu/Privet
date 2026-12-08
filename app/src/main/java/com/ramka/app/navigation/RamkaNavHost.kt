@@ -87,7 +87,9 @@ fun RamkaNavHost() {
         }
 
         if (BuildConfig.DEBUG) {
-            composable(Routes.RADIO) { RadioScreen(onBack = { navController.popBackStack() }) }
+            composable(Routes.RADIO) {
+                RadioScreen(onBack = { navController.popBackStack() }, onOpenWifiNode = { navController.navigate(Routes.RADIO_WIFI) })
+            }
             composable(Routes.RADIO_WIFI) { TcpNodeScreen(onBack = { navController.popBackStack() }) }
         }
 
