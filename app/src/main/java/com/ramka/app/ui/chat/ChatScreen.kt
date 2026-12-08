@@ -625,8 +625,14 @@ private fun MessageInputBar(
                     modifier = Modifier.weight(1f)
                 )
             } else {
-                IconButton(onClick = onAttach) {
-                    Icon(Icons.Filled.AttachFile, contentDescription = "Прикрепить файл", tint = MaterialTheme.colorScheme.onSurface)
+                // L7: выбор вложения отложен (LoRa не для файлов, LAN — позже). Кнопка на месте, но неактивна; код выбора и отправки
+                // файлов не тронут — включить обратно можно одной константой [ATTACHMENTS_ENABLED].
+                IconButton(onClick = onAttach, enabled = ATTACHMENTS_ENABLED) {
+                    Icon(
+                        Icons.Filled.AttachFile,
+                        contentDescription = "Прикрепить файл (пока недоступно)",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (ATTACHMENTS_ENABLED) 1f else 0.38f)
+                    )
                 }
                 OutlinedTextField(
                     value = text,
@@ -658,6 +664,9 @@ private fun MessageInputBar(
         }
     }
 }
+
+/** Выбор вложения (скрепка) в поле ввода. Отложено (L7); `true` вернёт прежнее поведение. */
+private const val ATTACHMENTS_ENABLED = false
 
 private fun formatLocalTime(epochMillis: Long): String =
     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMillis))
