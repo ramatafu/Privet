@@ -462,6 +462,206 @@ fun ChatScreen(
     }
 }
 
+@Composable
+private fun MessageBubble(
+    message: Message,
+    onRetryFile: (String) -> Unit,
+    onRetryMessage: (String) -> Unit,
+    offlineSignalSent: Boolean,
+    isVoicePlaying: Boolean,
+    onToggleVoice: (Message, MessageBody.File) -> Unit,
+    onOpenFile: (MessageBody.File) -> Unit,
+    menuState: MessageContextMenuState?,
+    onLongClick: (Message, Offset) -> Unit,
+    onLinkTap: (String) -> Unit,
+    onDismissMenu: () -> Unit,
+    onMenuAction: (MessageAction) -> Unit
+) {
+    val isOutgoing = message.direction == MessageDirection.OUTGOING
+    val bubbleColor = if (isOutgoing) RamkaBubbleOutgoing else RamkaAccent.copy(alpha = 0.18f)
+    val alignment = if (isOutgoing) Alignment.CenterEnd else Alignment.CenterStart
+
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = alignment) {
+        // Внешний Box — якорь для меню: координаты нажатия считаются от пузыря, а Popup ставится от него же.
+        Box(modifier = Modifier.widthIn(max = 280.dp)) {
+            Column(
+                modifier = Modifier
+                    .background(bubbleColor, RoundedCornerShape(14.dp))
+                    .messageLongPress { offset -> onLongClick(message, offset) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                when (val body = message.body) {
+                    is MessageBody.Text -> {
+                        val annotated = remember(body.text) { linkifiedText(body.text) }
+                        val textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onBackground)
+                        if (annotated.getStringAnnotations(URL_TAG, 0, annotated.length).isEmpty()) {
+                            Text(text = body.text, color = MaterialTheme.colorScheme.onBackground)
+                        } else {
+                            // Ссылки подчёркнуты; тап — меню «Открыть / Копировать», сам по себе ничего не открывает.
+                            ClickableText(text = annotated, style = textStyle) { offset ->
+                                annotated.getStringAnnotations(URL_TAG, offset, offset).firstOrNull()?.let { onLinkTap(it.item) }
+                            }
+                        }
+                    }
+                    is MessageBody.File -> {
+                        // Голосовое — тот же файл, но с плеером вместо имени и размера.
+                        val voice = body.asVoice()
+                        if (voice != null) {
+                            VoiceBubble(
+                                body = body,
+                                voice = voice,
+                                isOutgoing = isOutgoing,
+                                status = message.status,
+                                isPlaying = isVoicePlaying,
+                                onPlayPause = { onToggleVoice(message, body) },
+                                onRetry = { onRetryFile(message.localId) },
+                                signalSent = offlineSignalSent
+                            )
+                        } else {
+                            FileBubble(
+                                body = body,
+                                isOutgoing = isOutgoing,
+                                status = message.status,
+                                onRetry = { onRetryFile(message.localId) },
+                                onOpen = { onOpenFile(body) },
+                                signalSent = offlineSignalSent
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = formatLocalTime(message.localCreatedAtEpochMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    // Заметки в «Избранном» никуда не доставляются — галочки статуса там не нужны.
+                    if (isOutgoing && message.contactId != ContactConstants.SELF_CONTACT_ID) {
+                        Spacer(Modifier.width(4.dp))
+                        // «Повторить» по тапу на ✗ — только для текста: у файлов своя кнопка повтора.
+                        StatusTicks(
+                            status = message.status,
+                            onRetry = if (message.body is MessageBody.Text) ({ onRetryMessage(message.localId) }) else null
+                        )
+                    }
+                }
+            }
+            if (menuState != null) {
+                MessageContextMenu(
+                    state = menuState,
+                    onDismiss = onDismissMenu,
+                    onAction = onMenuAction
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Статус исходящего: часы — ждёт отправки (SENDING), ✓ — ушло (SENT), ✓✓ — доставлено собеседнику (DELIVERED, по настоящему
+ * подтверждению приложения-получателя), ✓✓ акцентом — прочитано, красный ✗ — не удалось (тап — повторить).
+ */
+@Composable
+private fun StatusTicks(status: MessageStatus, onRetry: (() -> Unit)?) {
+    val (icon, color) = when (status) {
+        MessageStatus.SENDING -> Icons.Filled.Schedule to MaterialTheme.colorScheme.secondary
+        MessageStatus.SENT -> Icons.Filled.Done to MaterialTheme.colorScheme.secondary
+        MessageStatus.DELIVERED -> Icons.Filled.DoneAll to MaterialTheme.colorScheme.secondary
+        MessageStatus.READ -> Icons.Filled.DoneAll to RamkaAccent
+        MessageStatus.FAILED -> Icons.Filled.Close to MaterialTheme.colorScheme.error
+    }
+    val description = when (status) {
+        MessageStatus.SENDING -> "Отправляется"
+        MessageStatus.SENT -> "Отправлено"
+        MessageStatus.DELIVERED -> "Доставлено"
+        MessageStatus.READ -> "Прочитано"
+        MessageStatus.FAILED -> "Не удалось отправить. Нажмите, чтобы повторить"
+    }
+    val modifier = if (status == MessageStatus.FAILED && onRetry != null) {
+        Modifier.size(18.dp).clickable(onClick = onRetry) // область нажатия чуть больше значка
+    } else {
+        Modifier.size(14.dp)
+    }
+    Icon(icon, contentDescription = description, tint = color, modifier = modifier)
+}
+
+@Composable
+private fun MessageInputBar(
+    text: String,
+    onTextChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onAttach: () -> Unit,
+    recording: Boolean,
+    recordSeconds: Int,
+    willCancel: Boolean,
+    hasMicPermission: () -> Boolean,
+    onRequestMicPermission: () -> Unit,
+    onMicTap: () -> Unit,
+    onRecordStart: () -> Unit,
+    onRecordDragStateChange: (Boolean) -> Unit,
+    onRecordEnd: (cancelled: Boolean) -> Unit,
+    onRecordCancelTap: () -> Unit
+) {
+    // imePadding здесь НЕ нужен (он на родительском Column). navigationBarsPadding стоит внутри Surface:
+    // фон поля ввода доходит до края экрана под панелью навигации; при открытой клавиатуре этот
+    // отступ автоматически становится 0, потому что Column уже «съел» нижний inset.
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Row(
+            modifier = Modifier
+                .navigationBarsPadding()
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (recording) {
+                RecordingBar(
+                    seconds = recordSeconds,
+                    willCancel = willCancel,
+                    onCancel = onRecordCancelTap,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                IconButton(onClick = onAttach) {
+                    Icon(Icons.Filled.AttachFile, contentDescription = "Прикрепить файл", tint = MaterialTheme.colorScheme.onSurface)
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = onTextChange,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Сообщение") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    maxLines = 4
+                )
+            }
+            // Пустое поле — микрофон, есть текст — «Отправить». Кнопка записи стоит на одном месте в
+            // композиции всё время записи (текст пуст), поэтому удерживаемый палец не теряется.
+            if (text.isNotBlank() && !recording) {
+                IconButton(onClick = onSend) {
+                    Icon(Icons.Filled.Send, contentDescription = "Отправить", tint = RamkaAccent)
+                }
+            } else {
+                VoiceRecordButton(
+                    recording = recording,
+                    willCancel = willCancel,
+                    hasPermission = hasMicPermission,
+                    onRequestPermission = onRequestMicPermission,
+                    onTap = onMicTap,
+                    onRecordStart = onRecordStart,
+                    onDragStateChange = onRecordDragStateChange,
+                    onRecordEnd = onRecordEnd
+                )
+            }
+        }
+    }
+}
+
+private fun formatLocalTime(epochMillis: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMillis))
+
 /**
  * Плавно гасит элемент (fade-out, 220 мс), когда [removing] становится `true`, и после этого вызывает [onFaded] — тогда сообщение
  * реально удаляется. Если удаление не состоялось и [removing] снова `false`, элемент так же плавно возвращается.
