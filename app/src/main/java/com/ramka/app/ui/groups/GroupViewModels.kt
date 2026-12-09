@@ -88,5 +88,11 @@ class GroupViewModel @Inject constructor(
     /** Локально удаляет группу и ключ; остальные не уведомляются. */
     fun leave(onDone: () -> Unit) { viewModelScope.launch { service.leaveGroup(groupId); onDone() } }
 
+    /** Связать участника группы с вашим контактом: ему пакеты группы пойдут напрямую. */
+    fun bind(memberId: String, contactId: String) {
+        viewModelScope.launch { runCatching { service.bindMember(groupId, memberId, contactId) }.onFailure { _error.value = it.userText() } }
+    }
+    fun unbind(memberId: String) { viewModelScope.launch { service.unbindMember(groupId, memberId) } }
+
     fun clearError() { _error.value = null }
 }

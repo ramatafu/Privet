@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -120,15 +122,15 @@ fun GroupScreen(onBack: () -> Unit, viewModel: GroupViewModel = hiltViewModel())
                     IconButton(onClick = { viewModel.send(input) { input = "" } }, enabled = input.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, "Отправить") }
                 }
             }
-            if (showInfo) GroupInfoDialog(g, names, onDismiss = { showInfo = false }, onLeave = { showInfo = false; confirmLeave = true })
+            if (showInfo) GroupInfoDialog(
+                g, names, contacts, onDismiss = { showInfo = false }, onLeave = { showInfo = false; confirmLeave = true },
+                onBind = viewModel::bind, onUnbind = viewModel::unbind
+            )
             if (confirmLeave) AlertDialog(
                 onDismissRequest = { confirmLeave = false },
                 title = { Text("Покинуть группу?") },
                 text = {
-                    Text(
-                        "Группа и её ключ будут удалены только с этого устройства, остальные участники ничего не узнают." +
-                            if (g.isCreator) "\n\nВы создатель: через вас идут сообщения участников друг другу, без вас они перестанут доходить." else ""
-                    )
+                    Text("Группа и её ключ будут удалены только с этого устройства, остальные участники ничего не узнают. У них группа продолжит работать.")
                 },
                 confirmButton = { TextButton(onClick = { viewModel.leave(onBack) }) { Text("Покинуть") } },
                 dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Отмена") } }
@@ -180,20 +182,43 @@ private fun memberNames(g: Group, contacts: List<Contact>): Map<String, String> 
 }
 
 @Composable
-private fun GroupInfoDialog(g: Group, names: Map<String, String>, onDismiss: () -> Unit, onLeave: () -> Unit) {
+private fun GroupInfoDialog(
+    g: Group, names: Map<String, String>, contacts: List<Contact>,
+    onDismiss: () -> Unit, onLeave: () -> Unit, onBind: (memberId: String, contactId: String) -> Unit, onUnbind: (memberId: String) -> Unit
+) {
+    var picking by remember { mutableStateOf<String?>(null) }
+    val byId = contacts.associateBy { it.localId }
+    val contactOf = g.contactMemberIds.entries.associate { it.value to byId[it.key] } // memberId -> контакт
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(g.name) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Создана: " + DateFormat.getDateInstance().format(Date(g.createdAtEpochMillis)), style = MaterialTheme.typography.bodyMedium)
                 Text("Создатель: " + (names[g.creatorMemberId] ?: "—"), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(6.dp))
                 Text("Участники (${g.roster.size})", style = MaterialTheme.typography.titleSmall)
-                g.roster.forEach { r -> Text((names[r.memberId] ?: r.name) + if (r.joined) "" else " — ещё не принял приглашение", style = MaterialTheme.typography.bodyMedium) }
+                g.roster.forEach { r ->
+                    val me = r.memberId == g.selfMemberId
+                    val linked = contactOf[r.memberId]
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text((names[r.memberId] ?: r.name) + if (r.joined) "" else " — ещё не принял приглашение", style = MaterialTheme.typography.bodyMedium)
+                            if (!me) Text(
+                                if (linked != null) "напрямую: ${linked.displayName()}" else "не связан — сообщения дойдут через других участников",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        if (!me) {
+                            if (linked != null) TextButton(onClick = { onUnbind(r.memberId) }) { Text("Отвязать") }
+                            else TextButton(onClick = { picking = r.memberId }) { Text("Связать") }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Сообщения идут через создателя группы. Все участники равны в правах; ключ группы хранится только на устройствах.",
+                    "Каждое сообщение отправляется каждому связанному участнику напрямую, создатель для доставки не нужен. Связать участника с вашим контактом " +
+                        "можно здесь; если контакт сам напишет в группу первым, он свяжется автоматически. Ключ группы хранится только на устройствах.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary
                 )
             }
@@ -201,6 +226,22 @@ private fun GroupInfoDialog(g: Group, names: Map<String, String>, onDismiss: () 
         confirmButton = { TextButton(onClick = onLeave) { Text("Покинуть группу", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
     )
+    picking?.let { memberId ->
+        val free = contacts.filter { !it.isSelf && it.localId !in g.contactMemberIds.keys }
+        AlertDialog(
+            onDismissRequest = { picking = null },
+            title = { Text("Кто это среди ваших контактов?") },
+            text = {
+                if (free.isEmpty()) Text("Свободных контактов нет.")
+                else Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Выбирайте только того, кто состоит в этой группе: ему будут уходить пакеты группы.", style = MaterialTheme.typography.bodySmall)
+                    free.forEach { c -> TextButton(onClick = { onBind(memberId, c.localId); picking = null }) { Text(c.displayName()) } }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { picking = null }) { Text("Отмена") } }
+        )
+    }
 }
 
 private const val MAX_NAME = 48
