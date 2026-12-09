@@ -24,8 +24,9 @@ data class GroupEntity(
 )
 
 /**
- * Контакт, которому это устройство шлёт пакеты группы. У создателя [memberId] — идентификатор участника, выданный этому контакту;
- * у остальных единственная строка (создатель) с пустым [memberId]. Удаление группы или контакта убирает связь (CASCADE).
+ * Связь «участник группы ↔ ваш контакт»: пакеты группы это устройство шлёт напрямую именно этим контактам. У создателя связаны все
+ * приглашённые, у участника сначала только создатель; остальные добавляются автоматически (первое прямое сообщение) или вручную.
+ * Один контакт — один участник. Удаление группы или контакта убирает связь (CASCADE).
  */
 @Entity(
     tableName = "group_members",
@@ -84,7 +85,11 @@ data class GroupDeliveryEntity(
     val state: String,
     val attempts: Int,
     val nextAttemptAt: Long,
-    val lastError: String?
+    val lastError: String?,
+    /** Маршрутный заголовок TEXT: 0 — автор шлёт сам, > 0 — пересылка. */
+    val hop: Int,
+    /** Маска «кому уже отправляется» по индексам ростера. */
+    val targeted: Int
 )
 
 /** Ожидающее приглашение: только то, что показать. Ключ и состав — в `SecureKeyStore`. */
@@ -138,6 +143,19 @@ interface GroupDao {
 
     @Query("UPDATE group_roster SET joined = 1 WHERE groupId = :groupId AND memberId = :memberId")
     suspend fun markJoined(groupId: String, memberId: String)
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId AND (memberId = :memberId OR contactId = :contactId)")
+    suspend fun removeLinks(groupId: String, memberId: String, contactId: String)
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId AND memberId = :memberId")
+    suspend fun unbindMember(groupId: String, memberId: String)
+
+    /** Заменяет прежние связи и этого участника, и этого контакта (один контакт — один участник). */
+    @Transaction
+    suspend fun bindMember(groupId: String, contactId: String, memberId: String) {
+        removeLinks(groupId, memberId, contactId)
+        insertMembers(listOf(GroupMemberEntity(groupId, contactId, memberId)))
+    }
 
     @Query("DELETE FROM `groups` WHERE groupId = :groupId")
     suspend fun deleteGroup(groupId: String)

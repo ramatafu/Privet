@@ -49,6 +49,8 @@ class GroupRepositoryImpl(private val dao: GroupDao) : GroupRepository {
     }
 
     override suspend fun markJoined(groupId: String, memberId: String) = dao.markJoined(groupId, memberId)
+    override suspend fun bindMember(groupId: String, contactId: String, memberId: String) = dao.bindMember(groupId, contactId, memberId)
+    override suspend fun unbindMember(groupId: String, memberId: String) = dao.unbindMember(groupId, memberId)
     override suspend fun deleteGroup(groupId: String) = dao.deleteGroup(groupId)
 
     override fun observeMessages(groupId: String): Flow<List<GroupMessage>> = dao.observeMessages(groupId).map { l -> l.map { it.toDomain() } }
@@ -80,8 +82,8 @@ class GroupRepositoryImpl(private val dao: GroupDao) : GroupRepository {
         id, groupId, senderMemberId, text, encryptedPayload, outgoing, runCatching { MessageStatus.valueOf(status) }.getOrDefault(MessageStatus.FAILED), timestamp
     )
 
-    private fun GroupDelivery.toEntity() = GroupDeliveryEntity(messageId, contactId, groupId, kind.name, state.name, attempts, nextAttemptAt, lastError)
+    private fun GroupDelivery.toEntity() = GroupDeliveryEntity(messageId, contactId, groupId, kind.name, state.name, attempts, nextAttemptAt, lastError, hop, targeted)
     private fun GroupDeliveryEntity.toDomain() = GroupDelivery(
-        messageId, contactId, groupId, DeliveryKind.valueOf(kind), DeliveryState.valueOf(state), attempts, nextAttemptAt, lastError
+        messageId, contactId, groupId, DeliveryKind.valueOf(kind), DeliveryState.valueOf(state), attempts, nextAttemptAt, lastError, hop, targeted
     )
 }

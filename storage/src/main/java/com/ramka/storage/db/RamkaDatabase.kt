@@ -173,6 +173,7 @@ abstract class RamkaDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `group_deliveries` (`messageId` TEXT NOT NULL, `contactId` TEXT NOT NULL, `groupId` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
                         "`state` TEXT NOT NULL, `attempts` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, `lastError` TEXT, " +
+                        "`hop` INTEGER NOT NULL, `targeted` INTEGER NOT NULL, " +
                         "PRIMARY KEY(`messageId`, `contactId`), " +
                         "FOREIGN KEY(`groupId`) REFERENCES `groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE, " +
                         "FOREIGN KEY(`contactId`) REFERENCES `contacts`(`localId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
