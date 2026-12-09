@@ -32,7 +32,11 @@ class GroupService(
     private val failure: () -> DeliveryFailure? = { null },
     private val now: () -> Long = { System.currentTimeMillis() },
     private val newId: () -> String = { UUID.randomUUID().toString() },
-    private val newKey: () -> ByteArray = cipher::newKey
+    private val newKey: () -> ByteArray = cipher::newKey,
+    /** Новое (не дубликат) входящее сообщение группы сохранено — для уведомления. */
+    private val onIncomingText: suspend (GroupMessage) -> Unit = {},
+    /** Пришло новое приглашение — для уведомления. */
+    private val onInviteReceived: suspend (PendingGroupInvite) -> Unit = {}
 ) {
     private val codec = GroupMessageCodec(cipher)
 
@@ -216,6 +220,7 @@ class GroupService(
             GroupMessage(messageId, p.groupId, opened.senderMemberId, opened.text, GroupWire.encodeText(p.epoch, p.groupId, p.sealed), false, MessageStatus.DELIVERED, now())
         )
         acknowledge()
+        if (isNew) repo.getMessage(messageId)?.let { onIncomingText(it) }
         if (isNew && group.isCreator) { // ретрансляция остальным участникам (кроме приславшего)
             recipients(group, exceptContactId = contactId).forEach {
                 enqueue(GroupDelivery(messageId, it, p.groupId, DeliveryKind.TEXT, DeliveryState.PENDING, 0, now()))
@@ -229,7 +234,9 @@ class GroupService(
         if (contacts.getContact(contactId)?.isSelf != false) return
         if (repo.getGroup(inv.groupId) == null && repo.getInvite(inv.groupId) == null) {
             keys.putInvite(inv.groupId, raw)
-            repo.putInvite(PendingGroupInvite(inv.groupId, contactId, inv.groupName, now()))
+            val pending = PendingGroupInvite(inv.groupId, contactId, inv.groupName, now())
+            repo.putInvite(pending)
+            onInviteReceived(pending)
         }
         acknowledge()
     }

@@ -28,6 +28,7 @@ class RamkaApp : Application() {
     @Inject lateinit var radioLog: com.ramka.app.lora.RadioLog
     @Inject lateinit var loraOutboxPump: com.ramka.app.outbox.LoraOutboxPump
     @Inject lateinit var processOutboxUseCase: ProcessOutboxUseCase
+    @Inject lateinit var groupDeliveryPump: com.ramka.app.outbox.GroupDeliveryPump
     @Inject lateinit var appScope: CoroutineScope
     @Inject lateinit var backgroundDeliveryController: BackgroundDeliveryController
     @Inject lateinit var lanVisibilityController: LanVisibilityController
@@ -87,5 +88,6 @@ class RamkaApp : Application() {
         appScope.launch { processOutboxUseCase.processDue(System.currentTimeMillis()) }
         // LoRa: повторы по таймеру в секундах; записи, оставшиеся с прошлого запуска, подхватываются сразу.
         loraOutboxPump.start(appScope)
+        groupDeliveryPump.start(appScope)
     }
 }

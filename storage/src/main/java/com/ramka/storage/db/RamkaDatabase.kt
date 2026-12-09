@@ -9,8 +9,11 @@ import androidx.room.migration.Migration
 import net.sqlcipher.database.SupportFactory
 
 @Database(
-    entities = [ContactEntity::class, MessageEntity::class, OutboxEntity::class, GroupEntity::class, GroupMemberEntity::class],
-    version = 10,
+    entities = [
+        ContactEntity::class, MessageEntity::class, OutboxEntity::class, GroupEntity::class, GroupMemberEntity::class,
+        GroupRosterEntity::class, GroupMessageEntity::class, GroupDeliveryEntity::class, GroupInviteEntity::class
+    ],
+    version = 11,
     exportSchema = true
 )
 abstract class RamkaDatabase : RoomDatabase() {
@@ -144,6 +147,46 @@ abstract class RamkaDatabase : RoomDatabase() {
         }
 
         /**
+         * v10 -> v11 (L8, групповая криптография): у `groups` — роль и идентификаторы внутри группы, у `group_members` — `memberId`;
+         * новые таблицы `group_roster`, `group_messages`, `group_deliveries`, `group_invites`. Существующие группы-заглушки L4.5 остаются
+         * (isCreator = 1, ключа у них нет — писать в них нельзя до пересоздания). Личные сообщения, контакты и Outbox не меняются.
+         */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `isCreator` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `creatorContactId` TEXT")
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `selfMemberId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `creatorMemberId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `group_members` ADD COLUMN `memberId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `group_roster` (`groupId` TEXT NOT NULL, `memberId` TEXT NOT NULL, `name` TEXT NOT NULL, `joined` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`groupId`, `memberId`), " +
+                        "FOREIGN KEY(`groupId`) REFERENCES `groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `group_messages` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `senderMemberId` TEXT NOT NULL, `text` TEXT NOT NULL, " +
+                        "`encryptedPayload` BLOB NOT NULL, `outgoing` INTEGER NOT NULL, `status` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`), " +
+                        "FOREIGN KEY(`groupId`) REFERENCES `groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_group_messages_groupId` ON `group_messages` (`groupId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `group_deliveries` (`messageId` TEXT NOT NULL, `contactId` TEXT NOT NULL, `groupId` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                        "`state` TEXT NOT NULL, `attempts` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, `lastError` TEXT, " +
+                        "PRIMARY KEY(`messageId`, `contactId`), " +
+                        "FOREIGN KEY(`groupId`) REFERENCES `groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                        "FOREIGN KEY(`contactId`) REFERENCES `contacts`(`localId`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_group_deliveries_groupId` ON `group_deliveries` (`groupId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_group_deliveries_contactId` ON `group_deliveries` (`contactId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `group_invites` (`groupId` TEXT NOT NULL, `creatorContactId` TEXT NOT NULL, `groupName` TEXT NOT NULL, " +
+                        "`receivedAt` INTEGER NOT NULL, PRIMARY KEY(`groupId`))"
+                )
+            }
+        }
+
+        /**
          * Пароль БД — случайный ключ, сгенерированный один раз и хранящийся
          * в [com.ramka.crypto.securestorage.SecureKeyStore] (вызывающая сторона
          * передаёт его сюда, чтобы storage-модуль не зависел от crypto напрямую).
@@ -152,7 +195,7 @@ abstract class RamkaDatabase : RoomDatabase() {
             val factory = SupportFactory(passphrase)
             return Room.databaseBuilder(context, RamkaDatabase::class.java, "ramka.db")
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 .build()
         }
     }

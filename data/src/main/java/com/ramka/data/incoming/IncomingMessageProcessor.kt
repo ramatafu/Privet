@@ -51,7 +51,12 @@ class IncomingMessageProcessor(
      * текст "ramka — Новое сообщение", без псевдонима и содержимого. По умолчанию —
      * no-op, чтобы старые вызовы конструктора не ломались.
      */
-    private val onIncomingTextSaved: suspend (Message) -> Unit = {}
+    private val onIncomingTextSaved: suspend (Message) -> Unit = {},
+    /**
+     * Группы (L8): пакеты группы едут внутри обычного `AppMessage.Text` с служебным префиксом. Такой текст НИКОГДА не попадает в личный чат —
+     * он целиком уходит сюда; `DeliveredAck` на групповой пакет тоже. null — группы выключены, и текст с префиксом отбрасывается.
+     */
+    private val groupService: com.ramka.domain.group.GroupService? = null
 ) {
     private val attemptDelivery = AttemptDeliveryUseCase(contactRepository, transportRepository)
     private val ackSender = DelayedAckSender({ contactId, payload -> attemptDelivery(contactId, payload) }, ackJitter)
@@ -80,8 +85,16 @@ class IncomingMessageProcessor(
         val appMessage = AppMessage.decode(plaintext) ?: return // повреждённый/незнакомый конверт — отбрасываем
 
         when (appMessage) {
-            is AppMessage.Text -> handleIncomingTextMessage(scope, contact, appMessage)
-            is AppMessage.DeliveredAck -> advanceStatus(appMessage.messageLocalId, MessageStatus.DELIVERED)
+            is AppMessage.Text ->
+                if (com.ramka.domain.group.GroupWire.isGroupText(appMessage.text)) {
+                    groupService?.handleIncoming(contact.localId, appMessage) {
+                        scope.launch { ackSender.send(contact.localId, AppMessage.DeliveredAck(appMessage.messageId).encode()) }
+                    }
+                } else handleIncomingTextMessage(scope, contact, appMessage)
+            is AppMessage.DeliveredAck -> {
+                advanceStatus(appMessage.messageLocalId, MessageStatus.DELIVERED)
+                groupService?.onDeliveredAck(contact.localId, appMessage.messageLocalId)
+            }
             is AppMessage.ReadAck -> appMessage.messageLocalIds.forEach { advanceStatus(it, MessageStatus.READ) }
             is AppMessage.FileMeta -> handleIncomingFile?.onMeta(
                 contact.localId, appMessage, System.currentTimeMillis()

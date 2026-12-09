@@ -104,6 +104,40 @@ object AppModule {
     fun provideGroupRepository(dao: com.ramka.storage.db.GroupDao): com.ramka.domain.repository.GroupRepository =
         com.ramka.data.repository.GroupRepositoryImpl(dao)
 
+    /** Ключи групп и ожидающие приглашения — в `SecureKeyStore` (Keystore), не в БД. */
+    @Provides
+    @Singleton
+    fun provideGroupKeyStore(secureKeyStore: SecureKeyStore): com.ramka.domain.group.GroupKeyStore =
+        com.ramka.crypto.group.SecureGroupKeyStore(secureKeyStore)
+
+    /**
+     * Групповая логика (L8). Пакеты уходят тем же [AttemptDeliveryUseCase], что и личные сообщения (LAN → LoRa), политика повторов по контакту
+     * — та же (LoRa: 3 × 5 с, затем FAILED). Уведомления — фиксированный текст, без названия группы и содержимого.
+     */
+    @Provides
+    @Singleton
+    fun provideGroupService(
+        @dagger.hilt.android.qualifiers.ApplicationContext ctx: Context,
+        groups: com.ramka.domain.repository.GroupRepository,
+        contacts: ContactRepository,
+        keys: com.ramka.domain.group.GroupKeyStore,
+        attemptDelivery: AttemptDeliveryUseCase,
+        policy: com.ramka.domain.model.OutboxPolicyResolver,
+        meshtastic: com.ramka.data.repository.MeshtasticTransportRepository
+    ) = com.ramka.domain.group.GroupService(
+        groups, contacts, keys, com.ramka.crypto.group.XChaChaGroupCipher(),
+        send = { contactId, payload -> attemptDelivery(contactId, payload) },
+        policy = policy,
+        failure = { meshtastic.lastFailure },
+        onIncomingText = { com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx) },
+        onInviteReceived = { com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx) }
+    )
+
+    /** Периодическая «заправка» очереди доставки по участникам группы (пока процесс жив). */
+    @Provides
+    @Singleton
+    fun provideGroupDeliveryPump(service: com.ramka.domain.group.GroupService) = com.ramka.app.outbox.GroupDeliveryPump(service)
+
     @Provides
     @Singleton
     fun provideContactRepository(dao: com.ramka.storage.db.ContactDao): ContactRepository =
@@ -331,10 +365,12 @@ object AppModule {
         activeChat: com.ramka.domain.util.ActiveChatTracker,
         jitter: Jitter,
         handleIncomingFile: HandleIncomingFileUseCase,
-        incomingFileStore: com.ramka.app.files.AndroidIncomingFileStore
+        incomingFileStore: com.ramka.app.files.AndroidIncomingFileStore,
+        groupService: com.ramka.domain.group.GroupService
     ): IncomingMessageProcessor = IncomingMessageProcessor(
         contactRepository, messageRepository, transportRepository, activeChat, jitter,
         handleIncomingFile = handleIncomingFile,
+        groupService = groupService,
         // Собеседник удалил файловое сообщение у всех — стираем и сам принятый файл.
         onMessageRemoved = { removed ->
             val body = removed.body
