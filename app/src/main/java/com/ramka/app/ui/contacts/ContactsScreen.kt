@@ -74,6 +74,8 @@ fun ContactsScreen(
     groupListViewModel: com.ramka.app.ui.groups.GroupListViewModel = hiltViewModel()
 ) {
     val groups by groupListViewModel.groups.collectAsState()
+    val invites by groupListViewModel.invites.collectAsState()
+    val groupError by groupListViewModel.error.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
     val activeChannels by viewModel.activeChannels.collectAsState()
 
@@ -200,6 +202,17 @@ fun ContactsScreen(
                 EmptyContactsState(Modifier.weight(1f))
             } else {
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    // Приглашения в группы (L8): принять — группа и ключ сохраняются, создателю уходит подтверждение.
+                    items(invites, key = { "invite_" + it.groupId }) { invite ->
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text("Приглашение в группу «${invite.groupName}»", style = MaterialTheme.typography.titleSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { groupListViewModel.accept(invite.groupId) }) { Text("Принять") }
+                                OutlinedButton(onClick = { groupListViewModel.decline(invite.groupId) }) { Text("Отклонить") }
+                            }
+                        }
+                    }
+                    groupError?.let { err -> item(key = "group_error") { Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) } }
                     items(groups, key = { "group_" + it.groupId }) { group ->
                         Row(
                             Modifier.fillMaxWidth().clickable { onOpenGroup(group.groupId) }.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -209,7 +222,7 @@ fun ContactsScreen(
                             Spacer(Modifier.width(12.dp))
                             Column {
                                 Text(group.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Группа · ${group.members.size} уч.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                Text(group.lastMessage?.text ?: "Группа · ${group.roster.size.coerceAtLeast(group.members.size + 1)} уч.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

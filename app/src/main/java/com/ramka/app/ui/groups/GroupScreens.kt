@@ -4,9 +4,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -15,14 +18,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.ramka.app.ui.contacts.displayName
+import com.ramka.domain.group.GroupMessage
+import com.ramka.domain.group.GroupWire
+import com.ramka.domain.model.Contact
+import com.ramka.domain.model.Group
+import com.ramka.domain.model.MessageStatus
+import java.text.DateFormat
+import java.util.Date
 
-/** Экран «Создать группу»: имя и участники из контактов. Пока сохраняет группу-заглушку (без ключа и транспорта — этап L8). */
+/** Экран «Создать группу»: название и участники из контактов (минимум 2, всего до 20 с вами). Приглашения уходят существующим транспортом. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupCreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit, viewModel: GroupCreateViewModel = hiltViewModel()) {
     val contacts by viewModel.contacts.collectAsState()
+    val error by viewModel.error.collectAsState()
     var name by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable { mutableStateOf(setOf<String>()) }
+    val enough = selected.size >= GroupWire.MIN_OTHER_MEMBERS
+    val tooMany = selected.size + 1 > GroupWire.MAX_MEMBERS
 
     Scaffold(topBar = {
         TopAppBar(
@@ -36,7 +49,7 @@ fun GroupCreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit, viewModel
                 label = { Text("Название") }, modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
-            Text("Участники (${selected.size})", style = MaterialTheme.typography.titleMedium)
+            Text("Участники (${selected.size}, нужно минимум ${GroupWire.MIN_OTHER_MEMBERS})", style = MaterialTheme.typography.titleMedium)
             if (contacts.isEmpty()) {
                 Text("Сначала добавьте контакты.", color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 8.dp))
             }
@@ -53,47 +66,141 @@ fun GroupCreateScreen(onBack: () -> Unit, onCreated: (String) -> Unit, viewModel
                     }
                 }
             }
+            if (tooMany) Text("В группе не больше ${GroupWire.MAX_MEMBERS} участников вместе с вами.", color = MaterialTheme.colorScheme.error)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 onClick = { viewModel.create(name, selected, onCreated) },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && enough && !tooMany,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
-            ) { Text("Создать") }
+            ) { Text("Создать и пригласить") }
         }
     }
 }
 
-/** Экран группы: список участников и заглушка отправки. 1-на-1 чат не затрагивается. */
+/**
+ * Чат группы: как обычный чат, но с именами отправителей. Статусы: ⏳ в очереди, ✓ ушло, ✓✓ доставлено, ✗ ошибка (тап — повторить).
+ * Для сообщений участника «доставлено» значит «дошло до создателя группы» (он пересылает остальным).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupScreen(onBack: () -> Unit, viewModel: GroupViewModel = hiltViewModel()) {
     val group by viewModel.group.collectAsState()
+    val messages by viewModel.messages.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
+    val error by viewModel.error.collectAsState()
     val g = group
+    var input by rememberSaveable { mutableStateOf("") }
+    var showInfo by rememberSaveable { mutableStateOf(false) }
+    var confirmLeave by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
 
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(g?.name ?: "Группа") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } },
-            actions = { IconButton(onClick = { viewModel.delete(onBack) }) { Icon(Icons.Filled.Delete, "Удалить группу") } }
+            actions = { if (g != null) IconButton(onClick = { showInfo = true }) { Icon(Icons.Filled.Info, "О группе") } }
         )
     }) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (g == null) {
-                Text("Группа не найдена", color = MaterialTheme.colorScheme.secondary)
-            } else {
-                Text("Участники (${g.members.size})", style = MaterialTheme.typography.titleMedium)
-                val byId = contacts.associateBy { it.localId }
-                LazyColumn(Modifier.weight(1f)) {
-                    items(g.members, key = { it }) { id -> Text(byId[id]?.displayName() ?: "Неизвестный контакт", modifier = Modifier.padding(vertical = 6.dp)) }
+        if (g == null) {
+            Text("Группа не найдена", color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(padding).padding(16.dp))
+        } else {
+            val names = memberNames(g, contacts)
+            Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (messages.isEmpty()) item { Text("Сообщений пока нет. История до вступления не передаётся.", color = MaterialTheme.colorScheme.secondary) }
+                    items(messages, key = { it.id }) { m -> GroupBubble(m, names[m.senderMemberId] ?: "Участник", onRetry = { viewModel.retry(m.id) }) }
                 }
-                Text(
-                    "Групповая отправка будет на L8.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp)) }
+                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = input, onValueChange = { input = it; viewModel.clearError() }, modifier = Modifier.weight(1f),
+                        placeholder = { Text("Сообщение") }, maxLines = 4
+                    )
+                    IconButton(onClick = { viewModel.send(input) { input = "" } }, enabled = input.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, "Отправить") }
+                }
+            }
+            if (showInfo) GroupInfoDialog(g, names, onDismiss = { showInfo = false }, onLeave = { showInfo = false; confirmLeave = true })
+            if (confirmLeave) AlertDialog(
+                onDismissRequest = { confirmLeave = false },
+                title = { Text("Покинуть группу?") },
+                text = {
+                    Text(
+                        "Группа и её ключ будут удалены только с этого устройства, остальные участники ничего не узнают." +
+                            if (g.isCreator) "\n\nВы создатель: через вас идут сообщения участников друг другу, без вас они перестанут доходить." else ""
+                    )
+                },
+                confirmButton = { TextButton(onClick = { viewModel.leave(onBack) }) { Text("Покинуть") } },
+                dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Отмена") } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupBubble(m: GroupMessage, sender: String, onRetry: () -> Unit) {
+    val mine = m.outgoing
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.widthIn(max = 300.dp)
+        ) {
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                if (!mine) Text(sender, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(m.text)
+                if (mine) {
+                    Text(
+                        statusGlyph(m.status), style = MaterialTheme.typography.labelSmall, color = if (m.status == MessageStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.align(Alignment.End).then(if (m.status == MessageStatus.FAILED) Modifier.clickable(onClick = onRetry) else Modifier)
+                    )
+                }
             }
         }
     }
+}
+
+private fun statusGlyph(s: MessageStatus) = when (s) {
+    MessageStatus.SENDING -> "⏳"
+    MessageStatus.SENT -> "✓"
+    MessageStatus.DELIVERED, MessageStatus.READ -> "✓✓"
+    MessageStatus.FAILED -> "✗ нажмите, чтобы повторить"
+}
+
+/** Имена участников для показа: «Вы» — это устройство, создателя участники знают по своему контакту, остальных — по имени из приглашения. */
+private fun memberNames(g: Group, contacts: List<Contact>): Map<String, String> {
+    val creator = g.creatorContactId?.let { id -> contacts.firstOrNull { it.localId == id }?.displayName() }
+    return g.roster.associate { r ->
+        r.memberId to when {
+            r.memberId == g.selfMemberId -> "Вы"
+            r.memberId == g.creatorMemberId && !g.isCreator -> creator ?: "Создатель"
+            else -> r.name
+        }
+    }
+}
+
+@Composable
+private fun GroupInfoDialog(g: Group, names: Map<String, String>, onDismiss: () -> Unit, onLeave: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(g.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Создана: " + DateFormat.getDateInstance().format(Date(g.createdAtEpochMillis)), style = MaterialTheme.typography.bodyMedium)
+                Text("Создатель: " + (names[g.creatorMemberId] ?: "—"), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(6.dp))
+                Text("Участники (${g.roster.size})", style = MaterialTheme.typography.titleSmall)
+                g.roster.forEach { r -> Text((names[r.memberId] ?: r.name) + if (r.joined) "" else " — ещё не принял приглашение", style = MaterialTheme.typography.bodyMedium) }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Сообщения идут через создателя группы. Все участники равны в правах; ключ группы хранится только на устройствах.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onLeave) { Text("Покинуть группу", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
 }
 
 private const val MAX_NAME = 48
