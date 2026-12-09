@@ -15,11 +15,14 @@ import java.util.UUID
 class GroupException(message: String) : Exception(message)
 
 /**
- * Вся логика групп L8 (создание, приглашение, вступление, сообщения, ретрансляция, выход) поверх существующего конвейера: пакеты уходят
- * тем же [send] (`AttemptDeliveryUseCase`: LAN/LoRa, шифрование канала 1-на-1, фрагментация), доставка по участникам — своя очередь
- * (`group_deliveries`), потому что личный Outbox хранит одно сообщение на одного контакта и менять его нельзя.
+ * Вся логика групп L8 (создание, приглашение, вступление, сообщения, пересылка, привязка участников, выход) поверх существующего
+ * конвейера: пакеты уходят тем же [send] (`AttemptDeliveryUseCase`: LAN/LoRa, шифрование канала 1-на-1, фрагментация), доставка по
+ * участникам — своя очередь (`group_deliveries`), потому что личный Outbox хранит одно сообщение на одного контакта и менять его нельзя.
  *
- * Доставка «звездой» через создателя — см. [Group]. Без сети и Android: тестируется pure-JVM.
+ * Рассылка прямая: автор шлёт сообщение КАЖДОМУ участнику, с которым связан (см. [Group] — привязка участник ↔ контакт), отдельной
+ * записью очереди для каждого. Офлайн-участник не задерживает остальных. Создатель нужен только для приглашения. Если автор не связан
+ * с каким-то участником, пакет доходит через общего участника: получатель пересылает его тем, кому он ещё не отправляется
+ * ([GroupPacket.Text.targeted]). Без сети и Android: тестируется pure-JVM.
  */
 class GroupService(
     private val repo: GroupRepository,
@@ -76,7 +79,8 @@ class GroupService(
         val roster = inv.roster.map { it.copy(joined = it.memberId == inv.yourMemberId || it.memberId == inv.creatorMemberId) }
         val group = Group(
             groupId, inv.groupName, listOf(pending.creatorContactId), ByteArray(0), inv.epoch, now(), isCreator = false,
-            creatorContactId = pending.creatorContactId, selfMemberId = inv.yourMemberId, creatorMemberId = inv.creatorMemberId, roster = roster
+            creatorContactId = pending.creatorContactId, selfMemberId = inv.yourMemberId, creatorMemberId = inv.creatorMemberId,
+            contactMemberIds = mapOf(pending.creatorContactId to inv.creatorMemberId), roster = roster
         )
         keys.putKey(groupId, inv.epoch, inv.groupKey)
         repo.insertGroup(group)
@@ -99,13 +103,18 @@ class GroupService(
         if (clean.isEmpty()) throw GroupException("Пустое сообщение")
         if (clean.toByteArray(Charsets.UTF_8).size > GroupWire.MAX_TEXT_BYTES) throw GroupException("Сообщение слишком длинное (до ${GroupWire.MAX_TEXT_BYTES} байт)")
         val key = keys.getKey(groupId, group.keyEpoch) ?: throw GroupException("Ключ группы недоступен")
+        if (group.members.isEmpty()) throw GroupException("Свяжите участников с вашими контактами: пока отправлять некому")
         val id = newId()
-        val packet = codec.seal(groupId, group.keyEpoch, key, id, group.selfMemberId, clean)
+        val sentAt = now()
+        val packet = codec.seal(groupId, group.keyEpoch, key, id, group.selfMemberId, clean, sentAt)
         key.fill(0)
-        val message = GroupMessage(id, groupId, group.selfMemberId, clean, packet, true, MessageStatus.SENDING, now())
+        val message = GroupMessage(id, groupId, group.selfMemberId, clean, packet, true, MessageStatus.SENDING, sentAt)
         repo.insertMessage(message)
-        recipients(group, exceptContactId = null).forEach {
-            enqueue(GroupDelivery(id, it, groupId, DeliveryKind.TEXT, DeliveryState.PENDING, 0, now()))
+        // Прямая рассылка: отдельная запись очереди каждому связанному участнику; маска сообщает им, кого автор уже обслуживает сам.
+        val targets = recipients(group, exceptContactId = null)
+        val mask = GroupWire.bitOf(group.roster, group.selfMemberId) or targets.fold(0) { m, c -> m or memberBit(group, c) }
+        targets.forEach {
+            enqueue(GroupDelivery(id, it, groupId, DeliveryKind.TEXT, DeliveryState.PENDING, 0, now(), hop = 0, targeted = mask))
         }
         processDue()
         return repo.getMessage(id) ?: message
@@ -121,6 +130,29 @@ class GroupService(
 
     private fun recipients(group: Group, exceptContactId: String?): List<String> =
         group.members.filter { it != exceptContactId }
+
+    /** Время для упорядочивания: по часам автора, но не из будущего (чужие часы не должны «закрепить» сообщение внизу навсегда) и не нулевое. */
+    private fun orderTime(sentAt: Long): Long = if (sentAt <= 0L) now() else sentAt.coerceAtMost(now())
+
+    private fun memberBit(group: Group, contactId: String): Int =
+        group.contactMemberIds[contactId]?.let { GroupWire.bitOf(group.roster, it) } ?: 0
+
+    // ---------- привязка участников к контактам ----------
+
+    /**
+     * Связывает участника группы с вашим контактом: ему будут отправляться пакеты группы напрямую. Выбирайте контакт осознанно — пакеты
+     * группы шифрованы ключом группы, но сам факт обмена увидит получатель. Один контакт — один участник.
+     */
+    suspend fun bindMember(groupId: String, memberId: String, contactId: String) {
+        val group = repo.getGroup(groupId) ?: throw GroupException("Группа не найдена")
+        if (group.roster.none { it.memberId == memberId } || memberId == group.selfMemberId) throw GroupException("Это не другой участник группы")
+        val contact = contacts.getContact(contactId) ?: throw GroupException("Контакт не найден")
+        if (contact.isSelf) throw GroupException("«Избранное» нельзя связать с участником")
+        if (group.contactMemberIds[contactId]?.let { it != memberId } == true) throw GroupException("Этот контакт уже связан с другим участником")
+        repo.bindMember(groupId, contactId, memberId)
+    }
+
+    suspend fun unbindMember(groupId: String, memberId: String) = repo.unbindMember(groupId, memberId)
 
     private suspend fun enqueue(d: GroupDelivery) = repo.upsertDelivery(d)
 
@@ -158,7 +190,7 @@ class GroupService(
     private suspend fun buildPacket(d: GroupDelivery): ByteArray? {
         val group = repo.getGroup(d.groupId) ?: return null
         return when (d.kind) {
-            DeliveryKind.TEXT -> repo.getMessage(d.messageId)?.encryptedPayload
+            DeliveryKind.TEXT -> repo.getMessage(d.messageId)?.encryptedPayload?.let { GroupWire.rerouted(it, d.hop, d.targeted) }
             DeliveryKind.JOIN -> GroupWire.encodeJoin(d.groupId, group.selfMemberId)
             DeliveryKind.INVITE -> {
                 val key = keys.getKey(d.groupId, group.keyEpoch) ?: return null
@@ -211,22 +243,40 @@ class GroupService(
     }
 
     private suspend fun onText(contactId: String, messageId: String, p: GroupPacket.Text, acknowledge: suspend () -> Unit) {
-        val group = repo.getGroup(p.groupId) ?: return
-        if (contactId !in group.members) return // пакет группы принимается только от тех, с кем у группы есть канал
+        val contact = contacts.getContact(contactId)
+        if (contact == null || contact.isSelf) return // принимаем только от известных контактов
+        val group = repo.getGroup(p.groupId)
+        if (group == null) { acknowledge(); return } // мы вышли из группы: подтверждаем и отбрасываем, чтобы у отправителя не копились бесконечные повторы
         val key = keys.getKey(p.groupId, p.epoch) ?: return
+        // Корректная расшифровка — доказательство, что отправитель знает ключ группы: поэтому пакет принимается и от контакта, ещё не
+        // связанного с участником (так работает и пересылка, и первое сообщение от того, кого вы ещё не связали).
         val opened = try { codec.open(p, key, messageId) } finally { key.fill(0) } ?: return
         if (group.roster.none { it.memberId == opened.senderMemberId }) return
         val isNew = repo.insertMessage(
-            GroupMessage(messageId, p.groupId, opened.senderMemberId, opened.text, GroupWire.encodeText(p.epoch, p.groupId, p.sealed), false, MessageStatus.DELIVERED, now())
+            GroupMessage(messageId, p.groupId, opened.senderMemberId, opened.text, GroupWire.encodeText(p.epoch, p.groupId, 0, 0, p.sealed), false, MessageStatus.DELIVERED, orderTime(opened.sentAt))
         )
         acknowledge()
-        if (isNew) repo.getMessage(messageId)?.let { onIncomingText(it) }
-        if (isNew && group.isCreator) { // ретрансляция остальным участникам (кроме приславшего)
-            recipients(group, exceptContactId = contactId).forEach {
-                enqueue(GroupDelivery(messageId, it, p.groupId, DeliveryKind.TEXT, DeliveryState.PENDING, 0, now()))
-            }
-            processDue()
+        if (!isNew) return
+
+        // Автор прислал сам (hop 0) через контакт, который мы ещё ни с кем не связали → запоминаем: дальше шлём ему напрямую.
+        if (p.hop == 0 && opened.senderMemberId != group.selfMemberId &&
+            opened.senderMemberId !in group.contactMemberIds.values && contactId !in group.contactMemberIds.keys
+        ) repo.bindMember(p.groupId, contactId, opened.senderMemberId)
+
+        repo.getMessage(messageId)?.let { onIncomingText(it) }
+
+        // Пересылка тем участникам, которым автор/предыдущий пересылающий пакет не отправляет (нет связи у них). Тем, кто в маске, шлёт он сам.
+        val fresh = repo.getGroup(p.groupId) ?: return
+        val mask = p.targeted or GroupWire.bitOf(fresh.roster, fresh.selfMemberId) or GroupWire.bitOf(fresh.roster, opened.senderMemberId)
+        val targets = recipients(fresh, exceptContactId = contactId).filter { c ->
+            val bit = memberBit(fresh, c); bit != 0 && (mask and bit) == 0
         }
+        if (targets.isEmpty()) return
+        val newMask = mask or targets.fold(0) { m, c -> m or memberBit(fresh, c) }
+        targets.forEach {
+            enqueue(GroupDelivery(messageId, it, p.groupId, DeliveryKind.TEXT, DeliveryState.PENDING, 0, now(), hop = p.hop + 1, targeted = newMask))
+        }
+        processDue()
     }
 
     private suspend fun onInvite(contactId: String, raw: ByteArray, inv: GroupInvite, acknowledge: suspend () -> Unit) {
@@ -250,7 +300,7 @@ class GroupService(
 
     // ---------- выход ----------
 
-    /** Локально удаляет группу и ключ. Остальные не уведомляются (сервера нет). Создатель, уходя, оставляет группу без ретранслятора. */
+    /** Локально удаляет группу и ключ. Остальные не уведомляются (сервера нет); группа у них продолжает работать. */
     suspend fun leaveGroup(groupId: String) {
         repo.deleteGroup(groupId)
         keys.removeKeys(groupId)

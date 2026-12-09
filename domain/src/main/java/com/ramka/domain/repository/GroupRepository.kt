@@ -17,6 +17,10 @@ interface GroupRepository {
     suspend fun insertGroup(group: Group)
     suspend fun markJoined(groupId: String, memberId: String)
 
+    /** Связывает участника группы с локальным контактом (канал отправки). Прежние связи этого участника и этого контакта заменяются. */
+    suspend fun bindMember(groupId: String, contactId: String, memberId: String)
+    suspend fun unbindMember(groupId: String, memberId: String)
+
     /** Удаляет группу со всем содержимым (сообщения, очередь, участники — каскадом). */
     suspend fun deleteGroup(groupId: String)
 

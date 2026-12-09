@@ -69,4 +69,20 @@ class GroupWireTest {
         val i = invite(1)
         assertFalse(i.toString().contains("groupKey"))
     }
+
+    @Test fun `routing header round trips and rerouting keeps the ciphertext`() {
+        val sealed = ByteArray(60) { it.toByte() }; val g = id()
+        val p = GroupWire.decode(GroupWire.encodeText(0, g, 2, 0b1010_0000_0000_0000_0101, sealed)) as GroupPacket.Text
+        assertEquals(2, p.hop); assertEquals(0b1010_0000_0000_0000_0101, p.targeted); assertEquals(g, p.groupId)
+        assertArrayEquals(sealed, p.sealed)
+        val r = GroupWire.decode(GroupWire.rerouted(GroupWire.encodeText(0, g, 0, 0, sealed), 3, 7)!!) as GroupPacket.Text
+        assertEquals(3, r.hop); assertEquals(7, r.targeted); assertArrayEquals(sealed, r.sealed)
+        assertNull(GroupWire.rerouted(GroupWire.encodeJoin(g, id()), 1, 1))
+    }
+
+    @Test fun `member bit follows roster order and unknown member has no bit`() {
+        val roster = List(5) { RosterEntry(id(), "n$it") }
+        assertEquals(1, GroupWire.bitOf(roster, roster[0].memberId)); assertEquals(1 shl 4, GroupWire.bitOf(roster, roster[4].memberId))
+        assertEquals(0, GroupWire.bitOf(roster, id()))
+    }
 }

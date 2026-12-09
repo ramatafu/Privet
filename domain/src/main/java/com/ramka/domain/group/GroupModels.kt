@@ -31,7 +31,11 @@ data class GroupDelivery(
     val state: DeliveryState,
     val attempts: Int,
     val nextAttemptAt: Long,
-    val lastError: String? = null
+    val lastError: String? = null,
+    /** Маршрутный заголовок для TEXT: 0 — автор отправляет сам; > 0 — пересылка. */
+    val hop: Int = 0,
+    /** Маска «кому уже отправляется» (см. [GroupPacket.Text.targeted]). */
+    val targeted: Int = 0
 )
 
 /** Приглашение, ожидающее решения пользователя. Сам ключ и состав — в [GroupKeyStore.getInvite], здесь только то, что показать. */

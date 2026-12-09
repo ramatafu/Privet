@@ -14,9 +14,11 @@ import org.junit.Test
 /** Создание группы, добавление участников, отправка и приём сообщений, ретрансляция через создателя, офлайн, выход. Без реального транспорта. */
 class GroupRepositoryTest {
 
-    private suspend fun joined(net: GroupNet = GroupNet(listOf("X", "A", "B"))): Pair<GroupNet, String> {
+    /** [mesh] = true: все участники связаны друг с другом (прямая рассылка); false: связаны только с создателем («звезда»). */
+    private suspend fun joined(net: GroupNet = GroupNet(listOf("X", "A", "B")), mesh: Boolean = true): Pair<GroupNet, String> {
         val g = net["X"].service.createGroup("Семья", listOf("X>A", "X>B"))
         net["A"].service.acceptInvite(g.groupId); net["B"].service.acceptInvite(g.groupId)
+        if (mesh) net.bindAll(g.groupId)
         return net to g.groupId
     }
 
@@ -32,8 +34,8 @@ class GroupRepositoryTest {
         assertFalse(stored.outgoing); assertEquals(n["X"].repo.getGroup(g)!!.selfMemberId, stored.senderMemberId)
     }
 
-    @Test fun `member message goes to the creator only, and the creator relays it to the others but not back`() = runBlocking {
-        val (n, g) = joined()
+    @Test fun `without direct links the message is forwarded by the common member and not back`() = runBlocking {
+        val (n, g) = joined(mesh = false)
         n.wire.clear()
         n["A"].service.sendText(g, "от A")
         val hops = n.wire.filter { n["A"].cid("X") != "" && it.third.isNotEmpty() }.map { it.first to it.second }
@@ -45,8 +47,8 @@ class GroupRepositoryTest {
         assertEquals(n["A"].repo.getGroup(g)!!.selfMemberId, senderOnB)
     }
 
-    @Test fun `member does not send directly to other members`() = runBlocking {
-        val (n, g) = joined()
+    @Test fun `member sends only to linked members`() = runBlocking {
+        val (n, g) = joined(mesh = false)
         n.wire.clear(); n["B"].service.sendText(g, "x")
         assertTrue(n.wire.none { it.first == "B" && it.second == "A" })
     }
@@ -86,22 +88,26 @@ class GroupRepositoryTest {
         assertEquals(MessageStatus.DELIVERED, n["X"].repo.getMessage(m.id)!!.status)
     }
 
-    @Test fun `offline creator - member message waits and is relayed when the creator is back`() = runBlocking {
-        val (n, g) = joined(); n.online["X"] = false
+    @Test fun `offline creator without direct links - the message waits and is forwarded when the creator is back`() = runBlocking {
+        val (n, g) = joined(mesh = false); n.online["X"] = false
         n["A"].service.sendText(g, "через создателя")
         assertTrue(texts(n, "B", g).isEmpty())
         n.online["X"] = true; n.tick(60_000)
         assertEquals(listOf("через создателя"), texts(n, "B", g))
     }
 
-    @Test fun `message from a contact that is not a channel of the group is dropped`() = runBlocking {
+    @Test fun `a valid copy from a known but unlinked contact is accepted, from an unknown or self contact it is dropped`() = runBlocking {
         val (n, g) = joined()
         val m = n["X"].service.sendText(g, "секрет")
-        n["A"].contacts.add("A>stranger", "stranger")
-        var acked = false
+        n["A"].contacts.add("A>stranger", "stranger"); n["A"].contacts.add("A>fav", "Избранное", self = true)
         n["A"].repo.messages.value = emptyList()
-        n["A"].service.handleIncoming("A>stranger", AppMessage.Text(m.id, GroupWire.wrap(m.encryptedPayload))) { acked = true }
-        assertTrue(texts(n, "A", g).isEmpty()); assertFalse("чужому не подтверждаем", acked)
+        var acked = 0
+        val text = AppMessage.Text(m.id, GroupWire.wrap(m.encryptedPayload))
+        n["A"].service.handleIncoming("A>nobody", text) { acked++ }
+        n["A"].service.handleIncoming("A>fav", text) { acked++ }
+        assertTrue(texts(n, "A", g).isEmpty()); assertEquals(0, acked)
+        n["A"].service.handleIncoming("A>stranger", text) { acked++ }
+        assertEquals(listOf("секрет"), texts(n, "A", g)); assertEquals(1, acked)
     }
 
     @Test fun `message sealed with another key or for another group is dropped`() = runBlocking {
@@ -112,7 +118,7 @@ class GroupRepositoryTest {
         assertTrue(texts(n, "A", g).isEmpty())
         // подмена groupId на нашу группу при чужом ключе
         val p = GroupWire.decode(foreign.encryptedPayload) as GroupPacket.Text
-        val forged = GroupWire.encodeText(0, g, p.sealed)
+        val forged = GroupWire.encodeText(0, g, 0, 0, p.sealed)
         n["A"].service.handleIncoming("A>X", AppMessage.Text(foreign.id, GroupWire.wrap(forged))) {}
         assertTrue(texts(n, "A", g).isEmpty())
     }

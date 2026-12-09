@@ -61,8 +61,8 @@ class GroupCryptoTest {
         val packet = codec.seal(groupId, 0, key, messageId, me, "x")
         assertNull("другой messageId", open(packet, key, UUID.randomUUID().toString()))
         val otherGroup = GroupWire.decode(packet) as GroupPacket.Text
-        assertNull("другая группа", codec.open(GroupPacket.Text(otherGroup.epoch, UUID.randomUUID().toString(), otherGroup.sealed), key, messageId))
-        assertNull("другая эпоха", codec.open(GroupPacket.Text(1, otherGroup.groupId, otherGroup.sealed), key, messageId))
+        assertNull("другая группа", codec.open(GroupPacket.Text(otherGroup.epoch, UUID.randomUUID().toString(), 0, 0, otherGroup.sealed), key, messageId))
+        assertNull("другая эпоха", codec.open(GroupPacket.Text(1, otherGroup.groupId, 0, 0, otherGroup.sealed), key, messageId))
     }
 
     @Test fun `plaintext does not appear in the packet`() {

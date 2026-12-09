@@ -55,10 +55,20 @@ class InMemoryGroupRepository : GroupRepository {
     override fun observeGroup(groupId: String): Flow<Group?> = groups.map { it[groupId] }
     override suspend fun getGroup(groupId: String) = groups.value[groupId]
     override suspend fun insertGroup(group: Group) { groups.value = groups.value + (group.groupId to group) }
+    private fun Group.with(links: Map<String, String> = contactMemberIds, roster: List<RosterEntry> = this.roster) =
+        Group(groupId, name, links.keys.toList(), groupKey, keyEpoch, createdAtEpochMillis, isCreator, creatorContactId, selfMemberId, creatorMemberId, links, roster)
+
     override suspend fun markJoined(groupId: String, memberId: String) {
         val g = groups.value[groupId] ?: return
-        groups.value = groups.value + (groupId to Group(g.groupId, g.name, g.members, g.groupKey, g.keyEpoch, g.createdAtEpochMillis, g.isCreator,
-            g.creatorContactId, g.selfMemberId, g.creatorMemberId, g.contactMemberIds, g.roster.map { if (it.memberId == memberId) it.copy(joined = true) else it }))
+        groups.value = groups.value + (groupId to g.with(roster = g.roster.map { if (it.memberId == memberId) it.copy(joined = true) else it }))
+    }
+    override suspend fun bindMember(groupId: String, contactId: String, memberId: String) {
+        val g = groups.value[groupId] ?: return
+        groups.value = groups.value + (groupId to g.with(g.contactMemberIds.filter { it.key != contactId && it.value != memberId } + (contactId to memberId)))
+    }
+    override suspend fun unbindMember(groupId: String, memberId: String) {
+        val g = groups.value[groupId] ?: return
+        groups.value = groups.value + (groupId to g.with(g.contactMemberIds.filter { it.value != memberId }))
     }
     override suspend fun deleteGroup(groupId: String) {
         groups.value = groups.value - groupId
@@ -146,6 +156,18 @@ class GroupNet(names: List<String>, val policy: (String) -> com.ramka.domain.mod
         }
         if (!consumed) target.personal += text.text
         return true
+    }
+
+    /** Связать участников группы со своими контактами по имени (в тестах имя контакта = имя устройства = имя в ростере). */
+    suspend fun bindAll(groupId: String) {
+        for (d in devices.values) {
+            val g = d.repo.getGroup(groupId) ?: continue
+            for (r in g.roster) {
+                if (r.memberId == g.selfMemberId || r.memberId in g.contactMemberIds.values) continue
+                val c = d.contacts.all.values.firstOrNull { it.alias == r.name } ?: continue
+                d.service.bindMember(groupId, r.memberId, c.localId)
+            }
+        }
     }
 
     /** Выдержать время и заправить очереди всех устройств (имитация периодической «заправки» в приложении). */

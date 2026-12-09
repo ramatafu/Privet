@@ -21,7 +21,12 @@ class GroupInvite(
 
 /** Разобранный групповой пакет. [Text.sealed] = `nonce ‖ шифртекст ‖ тег`, расшифровывать ключом группы нужной эпохи. */
 sealed class GroupPacket {
-    class Text(val epoch: Int, val groupId: String, val sealed: ByteArray) : GroupPacket()
+    /**
+     * [hop] — сколько раз пакет уже переслан (0 — прислал сам автор); [targeted] — маска участников, которым автор/пересылающий УЖЕ отправляет
+     * этот пакет (бит i = i-й участник ростера), чтобы получатели не пересылали его тем, кто и так получит. Заголовок маршрутизации не
+     * шифруется и не входит в AAD (пересылающий его обновляет), поэтому недостоверен — на расшифровку не влияет.
+     */
+    class Text(val epoch: Int, val groupId: String, val hop: Int, val targeted: Int, val sealed: ByteArray) : GroupPacket()
     class Invite(val invite: GroupInvite) : GroupPacket()
     /** Подтверждение вступления: участник [memberId] принял приглашение в группу [groupId]. */
     class Join(val groupId: String, val memberId: String) : GroupPacket()
@@ -33,7 +38,7 @@ sealed class GroupPacket {
  * сообщения. Признак — служебный префикс [PREFIX] (символ U+0001 с клавиатуры не вводится), дальше Base64 без дополнения.
  *
  * Бинарный вид (до Base64), все идентификаторы — UUID в 16 байтах:
- * - TEXT:   `[1][epoch 1][groupId 16][sealed]`, где sealed расшифровывается в `[senderMemberId 16][текст UTF-8]`;
+ * - TEXT:   `[1][epoch 1][groupId 16][hop 1][targeted 3][sealed]`, где sealed расшифровывается в `[senderMemberId 16][текст UTF-8]`;
  *           AAD = `[1][epoch][groupId][messageId ASCII 36]` — шифртекст привязан к группе, эпохе и id сообщения.
  * - INVITE: `[2][ver 1][groupId 16][epoch 1][key 32][yourMemberId 16][creatorMemberId 16][len 1][имя группы][n 1]{[memberId 16][len 1][имя]}*n`
  * - JOIN:   `[3][groupId 16][memberId 16]`
@@ -66,8 +71,21 @@ object GroupWire {
     fun aad(epoch: Int, groupId: String, messageId: String): ByteArray =
         byteArrayOf(KIND_TEXT.toByte(), epoch.toByte()) + uuidBytes(groupId) + messageId.toByteArray(Charsets.US_ASCII)
 
-    fun encodeText(epoch: Int, groupId: String, sealed: ByteArray): ByteArray =
-        byteArrayOf(KIND_TEXT.toByte(), epoch.toByte()) + uuidBytes(groupId) + sealed
+    fun encodeText(epoch: Int, groupId: String, hop: Int, targeted: Int, sealed: ByteArray): ByteArray =
+        byteArrayOf(KIND_TEXT.toByte(), epoch.toByte()) + uuidBytes(groupId) +
+            byteArrayOf(hop.coerceIn(0, 255).toByte(), (targeted ushr 16).toByte(), (targeted ushr 8).toByte(), targeted.toByte()) + sealed
+
+    /** Копия готового TEXT-пакета с другим маршрутным заголовком (шифртекст не меняется). `null` — это не TEXT-пакет. */
+    fun rerouted(packet: ByteArray, hop: Int, targeted: Int): ByteArray? {
+        val p = decode(packet) as? GroupPacket.Text ?: return null
+        return encodeText(p.epoch, p.groupId, hop, targeted, p.sealed)
+    }
+
+    /** Бит участника в маске [GroupPacket.Text.targeted] по его месту в ростере; 0, если его там нет. */
+    fun bitOf(roster: List<RosterEntry>, memberId: String): Int {
+        val i = roster.indexOfFirst { it.memberId == memberId }
+        return if (i in 0 until 24) 1 shl i else 0
+    }
 
     fun encodeJoin(groupId: String, memberId: String): ByteArray = byteArrayOf(KIND_JOIN.toByte()) + uuidBytes(groupId) + uuidBytes(memberId)
 
@@ -92,8 +110,9 @@ object GroupWire {
         if (b.isEmpty()) return null
         return when (b[0].toInt()) {
             KIND_TEXT -> {
-                if (b.size < 2 + 16 + 24 + 16) return null
-                GroupPacket.Text(b[1].toInt() and 0xFF, uuidString(b, 2), b.copyOfRange(18, b.size))
+                if (b.size < 2 + 16 + 4 + 24 + 16) return null
+                val mask = ((b[19].toInt() and 0xFF) shl 16) or ((b[20].toInt() and 0xFF) shl 8) or (b[21].toInt() and 0xFF)
+                GroupPacket.Text(b[1].toInt() and 0xFF, uuidString(b, 2), b[18].toInt() and 0xFF, mask, b.copyOfRange(22, b.size))
             }
             KIND_JOIN -> if (b.size != 33) null else GroupPacket.Join(uuidString(b, 1), uuidString(b, 17))
             KIND_INVITE -> {
