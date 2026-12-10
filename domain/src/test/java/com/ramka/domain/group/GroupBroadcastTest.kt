@@ -123,4 +123,55 @@ class GroupBroadcastTest {
         n["A"].service.unbindMember(g, n["A"].repo.getGroup(g)!!.creatorMemberId)
         assertTrue(runCatching { n["A"].service.sendText(g, "x") }.exceptionOrNull() is GroupException)
     }
+
+    // ---------- «помощь пересылкой» (прямой BLE: привязан, но вне зоны автора) ----------
+
+    private suspend fun meshGroup(assist: Boolean): Pair<GroupNet, String> {
+        val n = GroupNet(listOf("X", "A", "B"), assist = assist)
+        val g = n["X"].service.createGroup("Г", listOf("X>A", "X>B"))
+        n["A"].service.acceptInvite(g.groupId); n["B"].service.acceptInvite(g.groupId); n.bindAll(g.groupId)
+        return n to g.groupId
+    }
+
+    @Test fun `author cannot reach a bound member but a common one can - assisted relay delivers through him`() = runBlocking {
+        val (n, g) = meshGroup(assist = true)
+        n.blocked += ("A" to "B"); n.wire.clear()
+        val m = n["A"].service.sendText(g, "через X")
+        assertEquals(listOf("через X"), n.got("B", g))
+        assertEquals("A→X, помощь A→X, X→B", 3, n.wire.size)
+        assertEquals(DeliveryState.PENDING, n["A"].repo.getDelivery(m.id, "A>B")!!.state)
+        n.blocked.clear(); n.tick(3_600_000)
+        assertEquals("копия от автора напрямую не создаёт дубликата", 1, n.got("B", g).size)
+        assertEquals(com.ramka.domain.model.MessageStatus.DELIVERED, n["A"].repo.getMessage(m.id)!!.status)
+    }
+
+    @Test fun `without assisted relay a bound member out of the author's reach waits for the direct link`() = runBlocking {
+        val (n, g) = meshGroup(assist = false)
+        n.blocked += ("A" to "B")
+        n["A"].service.sendText(g, "ждать")
+        assertTrue(n.got("B", g).isEmpty())
+        n.blocked.clear(); n.tick(3_600_000)
+        assertEquals(listOf("ждать"), n.got("B", g))
+    }
+
+    @Test fun `assisted relay stays silent when nobody was reached`() = runBlocking {
+        val (n, g) = meshGroup(assist = true)
+        n.online["X"] = false; n.online["B"] = false; n.wire.clear()
+        n["A"].service.sendText(g, "в пустоту")
+        assertTrue(n.wire.isEmpty())
+    }
+
+    @Test fun `assisted relay is sent once per message, not on every retry`() = runBlocking {
+        val (n, g) = meshGroup(assist = true)
+        n.blocked += ("A" to "B"); n["A"].service.sendText(g, "раз"); val after = n.wire.size
+        repeat(3) { n.tick(3_600_000) }
+        assertEquals("повторные попытки A→B (неудачные) не порождают новой помощи", after, n.wire.size)
+    }
+
+    @Test fun `forwarding does not loop - each member gets one copy even with assisted relay`() = runBlocking {
+        val (n, g) = meshGroup(assist = true)
+        n.blocked += ("A" to "B"); n["A"].service.sendText(g, "x")
+        n.tick(1_000); n.tick(3_600_000)
+        listOf("X", "B").forEach { assertEquals(1, n.got(it, g).size) }
+    }
 }

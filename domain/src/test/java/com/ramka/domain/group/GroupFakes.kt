@@ -89,7 +89,8 @@ class InMemoryGroupRepository : GroupRepository {
     }
     override suspend fun getDelivery(messageId: String, contactId: String) = deliveries.value.firstOrNull { it.messageId == messageId && it.contactId == contactId }
     override suspend fun deliveriesOf(messageId: String) = deliveries.value.filter { it.messageId == messageId }
-    override suspend fun dueDeliveries(nowEpochMillis: Long) = deliveries.value.filter { it.state == DeliveryState.PENDING && it.nextAttemptAt <= nowEpochMillis }
+    override suspend fun pendingDeliveriesTo(contactId: String) = deliveries.value.filter { it.contactId == contactId && it.state == DeliveryState.PENDING }
+    override suspend fun dueDeliveries(nowEpochMillis: Long) = deliveries.value.filter { (it.state == DeliveryState.PENDING || it.state == DeliveryState.SENT) && it.nextAttemptAt <= nowEpochMillis }
     override fun observeInvites() = invites.map { it.values.toList() }
     override suspend fun getInvite(groupId: String) = invites.value[groupId]
     override suspend fun putInvite(invite: PendingGroupInvite) { invites.value = invites.value + (invite.groupId to invite) }
@@ -117,7 +118,11 @@ class FakeContacts : ContactRepository {
  * Несколько «устройств» в одной сети без реального транспорта: каждое со своей БД, ключами и контактами. Контакты именуются парой
  * («у A контакт B» = id `A>B`), как в жизни — у каждого устройства свой локальный id для одного и того же человека.
  */
-class GroupNet(names: List<String>, val policy: (String) -> com.ramka.domain.model.OutboxPolicy = { com.ramka.domain.model.OutboxPolicy.Backoff }) {
+class GroupNet(names: List<String>, val assist: Boolean = false, val ackTimeout: Long = 0L, val policy: (String) -> com.ramka.domain.model.OutboxPolicy = { com.ramka.domain.model.OutboxPolicy.Backoff }) {
+    /** «Вне зоны»: пары устройств, которые не слышат друг друга, хотя оба онлайн (дальность BLE). */
+    val blocked = HashSet<Pair<String, String>>()
+    /** Получатель принимает пакет, но подтверждение не доходит (соединение закрыли, не прочитав). */
+    @Volatile var dropAcks = false
     var clock = 1_000_000L
     val online = names.associateWith { true }.toMutableMap()
     /** Все пакеты, ушедшие по сети (получатель, байты AppMessage) — для проверок «ключ не в открытом виде». */
@@ -140,19 +145,19 @@ class GroupNet(names: List<String>, val policy: (String) -> com.ramka.domain.mod
             d.service = GroupService(
                 d.repo, d.contacts, d.keys, TestCipher(),
                 send = { contactId, payload -> deliver(n, contactId, payload) },
-                policy = { cid -> policy(cid) }, now = { clock }
+                policy = { cid -> policy(cid) }, now = { clock }, assistRelay = { assist }, ackTimeoutMs = { ackTimeout }
             )
         }
     }
 
     private suspend fun deliver(from: String, contactId: String, payload: ByteArray): Boolean {
         val to = contactId.substringAfter('>')
-        if (online[to] != true || online[from] != true) return false
+        if (online[to] != true || online[from] != true || (from to to) in blocked || (to to from) in blocked) return false
         wire += Triple(from, to, payload)
         val text = AppMessage.decode(payload) as AppMessage.Text
         val target = this[to]
         val consumed = target.service.handleIncoming(target.cid(from), text) {
-            this[from].service.onDeliveredAck(this[from].cid(to), text.messageId)
+            if (!dropAcks) this[from].service.onDeliveredAck(this[from].cid(to), text.messageId)
         }
         if (!consumed) target.personal += text.text
         return true

@@ -34,7 +34,9 @@ interface GroupRepository {
     suspend fun upsertDelivery(delivery: GroupDelivery)
     suspend fun getDelivery(messageId: String, contactId: String): GroupDelivery?
     suspend fun deliveriesOf(messageId: String): List<GroupDelivery>
-    /** Доставки в состоянии PENDING, срок которых наступил. */
+    /** Все доставки контакту в состоянии PENDING (в том числе ещё не «созревшие»). */
+    suspend fun pendingDeliveriesTo(contactId: String): List<GroupDelivery>
+    /** Доставки в состоянии PENDING или SENT (отправлено, подтверждения нет), срок которых наступил. У SENT без повтора срок — `Long.MAX_VALUE`. */
     suspend fun dueDeliveries(nowEpochMillis: Long): List<GroupDelivery>
 
     fun observeInvites(): Flow<List<PendingGroupInvite>>

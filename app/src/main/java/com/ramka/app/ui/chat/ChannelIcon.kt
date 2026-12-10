@@ -2,6 +2,7 @@ package com.ramka.app.ui.chat
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
@@ -19,6 +20,7 @@ internal fun ChannelBadge(channel: TransportChannel, modifier: Modifier = Modifi
     val (icon, tint, label) = when (channel) {
         TransportChannel.LOCAL_WIFI -> Triple(Icons.Filled.Wifi, ColorP2p, "Канал: локальная сеть")
         TransportChannel.LORA -> Triple(Icons.Filled.CellTower, ColorLora, "Канал: LoRa")
+        TransportChannel.BLE_DIRECT -> Triple(Icons.Filled.Bluetooth, ColorP2p, "Канал: Bluetooth напрямую")
     }
     Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = modifier.size(size))
 }

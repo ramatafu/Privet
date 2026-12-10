@@ -106,4 +106,38 @@ class GroupOfflineTest {
         n["A"].service.handleIncoming("A>X", com.ramka.domain.model.AppMessage.Text(id, GroupWire.wrap(packet))) {}
         assertTrue(n["A"].repo.getMessage(id)!!.timestamp <= n.clock)
     }
+
+    @Test fun `a packet sent into a connection the peer closed unread is sent again when no acknowledgement comes`() = runBlocking {
+        val net = GroupNet(listOf("X", "A", "B"), ackTimeout = 15_000)
+        val g = net["X"].service.createGroup("Г", listOf("X>A", "X>B")).groupId
+        net["A"].service.acceptInvite(g); net["B"].service.acceptInvite(g); net.bindAll(g)
+        net.dropAcks = true                                   // пакет «ушёл», но получатель его не прочитал: подтверждения нет
+        val m = net["X"].service.sendText(g, "потерялось")
+        net.dropAcks = false
+        assertEquals(com.ramka.domain.group.DeliveryState.SENT, net["X"].repo.getDelivery(m.id, "X>A")!!.state)
+        net.tick(14_000); assertEquals("раньше срока повторов нет", 1, net["X"].repo.getDelivery(m.id, "X>A")!!.attempts)
+        net.tick(2_000)
+        assertEquals(com.ramka.domain.group.DeliveryState.ACKED, net["X"].repo.getDelivery(m.id, "X>A")!!.state)
+        assertEquals("дубликат у получателя не создан", 1, net.texts("A", g).size)
+    }
+
+    @Test fun `resends stop after a few tries - a silent peer does not get an endless stream`() = runBlocking {
+        val net = GroupNet(listOf("X", "A", "B"), ackTimeout = 10_000)
+        val g = net["X"].service.createGroup("Г", listOf("X>A", "X>B")).groupId
+        net["A"].service.acceptInvite(g); net["B"].service.acceptInvite(g); net.bindAll(g)
+        net.dropAcks = true
+        val m = net["X"].service.sendText(g, "молчун")
+        repeat(10) { net.tick(10_000) }
+        assertEquals(4, net["X"].repo.getDelivery(m.id, "X>A")!!.attempts)
+    }
+
+    @Test fun `with acknowledgement timeout off nothing is resent`() = runBlocking {
+        val net = GroupNet(listOf("X", "A", "B"))
+        val g = net["X"].service.createGroup("Г", listOf("X>A", "X>B")).groupId
+        net["A"].service.acceptInvite(g); net["B"].service.acceptInvite(g); net.bindAll(g)
+        net.dropAcks = true
+        val m = net["X"].service.sendText(g, "один раз")
+        repeat(5) { net.tick(3_600_000) }
+        assertEquals(1, net["X"].repo.getDelivery(m.id, "X>A")!!.attempts)
+    }
 }

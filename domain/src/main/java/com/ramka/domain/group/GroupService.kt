@@ -39,7 +39,19 @@ class GroupService(
     /** Новое (не дубликат) входящее сообщение группы сохранено — для уведомления. */
     private val onIncomingText: suspend (GroupMessage) -> Unit = {},
     /** Пришло новое приглашение — для уведомления. */
-    private val onInviteReceived: suspend (PendingGroupInvite) -> Unit = {}
+    private val onInviteReceived: suspend (PendingGroupInvite) -> Unit = {},
+    /**
+     * «Помощь пересылкой»: при первой неудаче прямой отправки участнику автор сразу просит тех, кому отправил успешно, переслать пакет дальше
+     * (иначе маска `targeted` велит им считать его «обслуженным автором»). Нужна там, где недоступность — вопрос дальности (прямой BLE), и вредна
+     * там, где «недоступен» значит «офлайн» для всех сразу (LoRa, LAN): лишние пакеты. Включается, пока прямой BLE активен.
+     */
+    private val assistRelay: () -> Boolean = { false },
+    /**
+     * Через сколько мс повторить отправку, если подтверждения нет (0 — не повторять, как раньше). Нужен там, где пакет мог уйти в соединение,
+     * которое собеседник закрыл, не прочитав (прямой BLE с лимитом соединений): «ушло» ещё не значит «дошло». Повторов не больше [MAX_UNACKED_SENDS] всего;
+     * дубликаты у получателя отбрасываются, подтверждение он шлёт на каждый.
+     */
+    private val ackTimeoutMs: () -> Long = { 0L }
 ) {
     private val codec = GroupMessageCodec(cipher)
 
@@ -160,6 +172,7 @@ class GroupService(
 
     /** Одна «заправка» очереди: все доставки, срок которых наступил. Вызывается сразу после постановки и периодически из приложения. */
     suspend fun processDue() {
+        val firstFailures = ArrayList<GroupDelivery>()
         for (d in repo.dueDeliveries(now())) {
             val packet = buildPacket(d)
             if (packet == null) { // группа/ключ исчезли — доставлять нечего
@@ -169,11 +182,14 @@ class GroupService(
             if (ok) {
                 // Подтверждение могло прийти, пока send ещё не вернулся (быстрый LAN): состояние ACKED понижать до SENT нельзя.
                 val acked = repo.getDelivery(d.messageId, d.contactId)?.state == DeliveryState.ACKED
-                repo.upsertDelivery(d.copy(state = if (acked) DeliveryState.ACKED else DeliveryState.SENT, attempts = d.attempts + 1, lastError = null))
+                val timeout = ackTimeoutMs()
+                val resendAt = if (!acked && timeout > 0 && d.attempts + 1 < MAX_UNACKED_SENDS) now() + timeout else Long.MAX_VALUE
+                repo.upsertDelivery(d.copy(state = if (acked) DeliveryState.ACKED else DeliveryState.SENT, attempts = d.attempts + 1, lastError = null, nextAttemptAt = resendAt))
             } else {
                 val why = failure()
                 val attempts = d.attempts + 1
                 val p = policy.policyFor(d.contactId)
+                if (d.kind == DeliveryKind.TEXT && d.hop == 0 && d.attempts == 0) firstFailures += d
                 val giveUp = why?.permanent == true || (p is OutboxPolicy.Limited && attempts >= p.maxAttempts)
                 repo.upsertDelivery(
                     if (giveUp) d.copy(state = DeliveryState.FAILED, attempts = attempts, lastError = why?.reason)
@@ -185,6 +201,19 @@ class GroupService(
             }
             refreshStatus(d.messageId)
         }
+        if (assistRelay()) firstFailures.forEach { assist(it) }
+    }
+
+    /** Просит достигнутых получателей [failed].messageId переслать пакет участнику, до которого автор не дотянулся (см. [assistRelay]). Один раз, без повторов. */
+    private suspend fun assist(failed: GroupDelivery) {
+        val group = repo.getGroup(failed.groupId) ?: return
+        val message = repo.getMessage(failed.messageId) ?: return
+        val reached = repo.deliveriesOf(failed.messageId).filter { it.hop == 0 && it.contactId != failed.contactId && (it.state == DeliveryState.SENT || it.state == DeliveryState.ACKED) }
+        if (reached.isEmpty()) return
+        val mask = GroupWire.bitOf(group.roster, group.selfMemberId) or reached.fold(0) { m, r -> m or memberBit(group, r.contactId) }
+        val packet = GroupWire.rerouted(message.encryptedPayload, 1, mask) ?: return
+        val payload = AppMessage.Text(failed.messageId, GroupWire.wrap(packet)).encode()
+        reached.forEach { r -> try { send(r.contactId, payload) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { } }
     }
 
     private suspend fun buildPacket(d: GroupDelivery): ByteArray? {
@@ -214,6 +243,15 @@ class GroupService(
             else -> MessageStatus.SENDING
         }
         if (s != message.status) repo.updateMessageStatus(messageId, s)
+    }
+
+    /**
+     * Контакт стал доступен (например, по BLE появился рядом): его отложенные доставки становятся «срок наступил» и отправляются сразу,
+     * не дожидаясь backoff. Попытки не обнуляются: лимит LoRa-политики по-прежнему считает неудачи.
+     */
+    suspend fun onContactReachable(contactId: String) {
+        repo.pendingDeliveriesTo(contactId).forEach { if (it.nextAttemptAt > now()) repo.upsertDelivery(it.copy(nextAttemptAt = now())) }
+        processDue()
     }
 
     // ---------- приём ----------
@@ -256,20 +294,21 @@ class GroupService(
             GroupMessage(messageId, p.groupId, opened.senderMemberId, opened.text, GroupWire.encodeText(p.epoch, p.groupId, 0, 0, p.sealed), false, MessageStatus.DELIVERED, orderTime(opened.sentAt))
         )
         acknowledge()
-        if (!isNew) return
 
-        // Автор прислал сам (hop 0) через контакт, который мы ещё ни с кем не связали → запоминаем: дальше шлём ему напрямую.
-        if (p.hop == 0 && opened.senderMemberId != group.selfMemberId &&
-            opened.senderMemberId !in group.contactMemberIds.values && contactId !in group.contactMemberIds.keys
-        ) repo.bindMember(p.groupId, contactId, opened.senderMemberId)
+        if (isNew) {
+            // Автор прислал сам (hop 0) через контакт, который мы ещё ни с кем не связали → запоминаем: дальше шлём ему напрямую.
+            if (p.hop == 0 && opened.senderMemberId != group.selfMemberId &&
+                opened.senderMemberId !in group.contactMemberIds.values && contactId !in group.contactMemberIds.keys
+            ) repo.bindMember(p.groupId, contactId, opened.senderMemberId)
+            repo.getMessage(messageId)?.let { onIncomingText(it) }
+        }
 
-        repo.getMessage(messageId)?.let { onIncomingText(it) }
-
-        // Пересылка тем участникам, которым автор/предыдущий пересылающий пакет не отправляет (нет связи у них). Тем, кто в маске, шлёт он сам.
+        // Пересылка тем участникам, которым автор/предыдущий пересылающий пакет не отправляет. Дубликат тоже разбирается: так «помощь пересылкой»
+        // автора ([assistRelay]) с сузившейся маской доходит до тех, кого он не достал. Повторно одному контакту не пересылаем (ключ очереди).
         val fresh = repo.getGroup(p.groupId) ?: return
         val mask = p.targeted or GroupWire.bitOf(fresh.roster, fresh.selfMemberId) or GroupWire.bitOf(fresh.roster, opened.senderMemberId)
         val targets = recipients(fresh, exceptContactId = contactId).filter { c ->
-            val bit = memberBit(fresh, c); bit != 0 && (mask and bit) == 0
+            val bit = memberBit(fresh, c); bit != 0 && (mask and bit) == 0 && repo.getDelivery(messageId, c) == null
         }
         if (targets.isEmpty()) return
         val newMask = mask or targets.fold(0) { m, c -> m or memberBit(fresh, c) }
@@ -309,6 +348,7 @@ class GroupService(
     private fun displayName(alias: String) = String(GroupWire.cut(alias.trim().ifEmpty { "Участник" }, GroupWire.MAX_ROSTER_NAME_BYTES), Charsets.UTF_8)
 
     private companion object {
+        const val MAX_UNACKED_SENDS = 4
         const val EPOCH = 0
         const val MAX_NAME_CHARS = 48
     }

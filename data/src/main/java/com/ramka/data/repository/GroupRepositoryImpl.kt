@@ -65,6 +65,7 @@ class GroupRepositoryImpl(private val dao: GroupDao) : GroupRepository {
     override suspend fun upsertDelivery(delivery: GroupDelivery) = dao.upsertDelivery(delivery.toEntity())
     override suspend fun getDelivery(messageId: String, contactId: String) = dao.getDelivery(messageId, contactId)?.toDomain()
     override suspend fun deliveriesOf(messageId: String) = dao.deliveriesOf(messageId).map { it.toDomain() }
+    override suspend fun pendingDeliveriesTo(contactId: String) = dao.pendingTo(contactId).map { it.toDomain() }
     override suspend fun dueDeliveries(nowEpochMillis: Long) = dao.due(nowEpochMillis).map { it.toDomain() }
 
     override fun observeInvites(): Flow<List<PendingGroupInvite>> = dao.observeInvites().map { l -> l.map { PendingGroupInvite(it.groupId, it.creatorContactId, it.groupName, it.receivedAt) } }

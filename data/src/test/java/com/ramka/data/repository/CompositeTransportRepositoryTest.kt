@@ -147,4 +147,60 @@ class CompositeTransportRepositoryTest {
         assertEquals(1, received.size)
         assertEquals(10, received[0].second[0].toInt())
     }
+
+    // ---------- прямой BLE (L9): LAN → BLE → LoRa ----------
+
+    @Test
+    fun `LAN не вышел, BLE вышел - канал BLE, LoRa не трогаем`() {
+        val lan = FakeTransport(false); val ble = FakeTransport(true); val lora = FakeTransport(true)
+        val used = mutableListOf<TransportChannel?>()
+        val c = CompositeTransportRepository(lan, lora, onChannelUsed = { _, ch -> used += ch }, ble = ble)
+        assertTrue(send(c, contact(lanAddress)))
+        assertEquals(listOf<TransportChannel?>(TransportChannel.BLE_DIRECT), used)
+        assertEquals(1, lan.calls); assertEquals(1, ble.calls); assertEquals(0, lora.calls)
+    }
+
+    @Test
+    fun `LAN сработал - BLE не пробуется`() {
+        val lan = FakeTransport(true); val ble = FakeTransport(true)
+        assertTrue(send(CompositeTransportRepository(lan, ble = ble), contact(lanAddress)))
+        assertEquals(0, ble.calls)
+    }
+
+    @Test
+    fun `контакт без LAN-адреса и без nodeId достижим только по BLE`() {
+        val lan = FakeTransport(true); val ble = FakeTransport(true); val lora = FakeTransport(true)
+        val c = CompositeTransportRepository(lan, lora, ble = ble)
+        assertTrue(send(c, contact(address = null, nodeId = null)))
+        assertEquals(0, lan.calls); assertEquals(1, ble.calls); assertEquals(0, lora.calls)
+    }
+
+    @Test
+    fun `BLE не вышел - дальше LoRa, и наоборот сломанный BLE не роняет доставку`() {
+        val ble = FakeTransport(false, throwOnSend = true); val lora = FakeTransport(true)
+        val used = mutableListOf<TransportChannel?>()
+        val c = CompositeTransportRepository(FakeTransport(false), lora, onChannelUsed = { _, ch -> used += ch }, ble = ble)
+        assertTrue(send(c, contact(lanAddress)))
+        assertEquals(listOf<TransportChannel?>(TransportChannel.LORA), used)
+    }
+
+    @Test
+    fun `никуда не вышло - false и канал не назван`() {
+        val used = mutableListOf<TransportChannel?>()
+        val c = CompositeTransportRepository(FakeTransport(false), FakeTransport(false), onChannelUsed = { _, ch -> used += ch }, ble = FakeTransport(false))
+        assertFalse(send(c, contact(lanAddress)))
+        assertEquals(listOf<TransportChannel?>(null), used)
+    }
+
+    @Test
+    fun `приём объединяет LAN, LoRa и BLE, сбой одного потока остальные не обрывает`() {
+        val a = byteArrayOf(1); val b = byteArrayOf(2); val d = byteArrayOf(3)
+        val c = CompositeTransportRepository(
+            FakeTransport(false, incoming = flowOf(a to a)),
+            FakeTransport(false, incoming = kotlinx.coroutines.flow.flow { throw IllegalStateException("радио упало") }),
+            ble = FakeTransport(false, incoming = flowOf(d to d))
+        )
+        val got = runBlocking { c.incomingPackets().toList() }.map { it.first[0].toInt() }.toSet()
+        assertEquals(setOf(1, 3), got)
+    }
 }

@@ -35,6 +35,16 @@ class FakeBleAir {
     val radios = HashMap<String, FakeBleRadio>()
     val blocked = HashSet<Pair<String, String>>() // «вне зоны»: пары, которые не видят друг друга
     fun inRange(a: String, b: String) = (a to b) !in blocked && (b to a) !in blocked
+
+    /** Вышли из зоны: новые подключения невозможны, а уже открытое соединение между ними рвётся (как в жизни). */
+    fun moveApart(a: String, b: String) {
+        blocked += (a to b)
+        // закрываем ВСЕ соединения пары, а не только последнее (при одновременном подключении живое может быть более ранним)
+        pipes.filter { (c, s, _) -> (c == a && s == b) || (c == b && s == a) }.forEach { it.third.close() }
+    }
+    /** Все соединения, открытые когда-либо: (клиент, сервер, конец клиента). */
+    val pipes = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String, FakePipe>>()
+    fun moveTogether(a: String, b: String) { blocked.remove(a to b); blocked.remove(b to a) }
     fun radio(id: String, chunk: Int = 200) = FakeBleRadio(this, id, chunk).also { radios[id] = it }
 }
 
@@ -72,17 +82,21 @@ class FakeBleRadio(private val air: FakeBleAir, val id: String, private val chun
         val theirs = FakePipe(id, chunk) { target.sentChunks += it }
         mine.other = theirs; theirs.other = mine
         clientPipes[deviceId] = mine
+        air.pipes += Triple(id, deviceId, mine)
         target.serverQueue.trySend(theirs)
         return mine
     }
 
     /** Оборвать все соединения этого телефона. */
-    fun dropAll() { clientPipes.values.forEach { it.close() } }
+    fun dropAll() { air.pipes.filter { it.first == id }.forEach { it.third.close() }; clientPipes.values.forEach { it.close() } }
 }
 
 /** Телефон для тестов: свой KeyManager, радио и [DirectBleLink]. Контакты задаются через [know]. */
 class Phone(val name: String, air: FakeBleAir, scope: CoroutineScope, chunk: Int = 200, policy: com.ramka.network.mesh.TcpReconnectPolicy = com.ramka.network.mesh.TcpReconnectPolicy(3, 40),
-            maxConnections: Int = 2, clock: () -> Long = { System.currentTimeMillis() }, sightingTtlMs: Long = 30_000L) {
+            maxConnections: Int = 2, clock: () -> Long = { System.currentTimeMillis() }, sightingTtlMs: Long = 30_000L, autoScanMs: Long = 0L) {
+    /** Хуки приложения (в тестах интеграции — «повторить очередь»). */
+    @Volatile var peerCallback: (ByteArray) -> Unit = {}
+    @Volatile var seenCallback: (ByteArray) -> Unit = {}
     val keys = KeyManager(InMemoryKeyValueStore())
     val identity = keys.getOrCreateIdentity()
     val radio = air.radio(name, chunk)
@@ -91,7 +105,8 @@ class Phone(val name: String, air: FakeBleAir, scope: CoroutineScope, chunk: Int
     val received = CopyOnWriteArrayList<Pair<String, ByteArray>>()
     val link = DirectBleLink(
         scope, radio, keys, { contacts.toList() }, now = clock, policy = policy, maxConnections = maxConnections, handshakeTimeoutMs = 3_000, sightingTtlMs = sightingTtlMs,
-        onPeerConnected = { st -> connectedEvents += st.joinToString("") { "%02x".format(it) } }
+        onPeerConnected = { st -> connectedEvents += st.joinToString("") { "%02x".format(it) }; peerCallback(st) },
+        onContactSeen = { st -> seenCallback(st) }, autoScanIntervalMs = autoScanMs, autoScanDurationMs = 150
     )
     val staticPublic get() = identity.x25519Public
 

@@ -190,7 +190,10 @@ interface GroupDao {
     @Query("SELECT * FROM group_deliveries WHERE messageId = :messageId")
     suspend fun deliveriesOf(messageId: String): List<GroupDeliveryEntity>
 
-    @Query("SELECT * FROM group_deliveries WHERE state = 'PENDING' AND nextAttemptAt <= :now ORDER BY nextAttemptAt ASC")
+    @Query("SELECT * FROM group_deliveries WHERE state = 'PENDING' AND contactId = :contactId")
+    suspend fun pendingTo(contactId: String): List<GroupDeliveryEntity>
+
+    @Query("SELECT * FROM group_deliveries WHERE state IN ('PENDING', 'SENT') AND nextAttemptAt <= :now ORDER BY nextAttemptAt ASC")
     suspend fun due(now: Long): List<GroupDeliveryEntity>
 
     // --- приглашения ---

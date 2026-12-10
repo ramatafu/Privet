@@ -58,7 +58,15 @@ class DirectBleLink(
     private val handshakeTimeoutMs: Long = 10_000L,
     private val sightingTtlMs: Long = 30_000L,
     /** Вызывается, когда установлено соединение с контактом (приложение запускает отправку накопленного в очереди). */
-    private val onPeerConnected: (staticPublic: ByteArray) -> Unit = {}
+    private val onPeerConnected: (staticPublic: ByteArray) -> Unit = {},
+    /** Контакт замечен рядом после перерыва (≥ [sightingTtlMs]) — повод повторить накопленное в очереди: [send] сам подключится. */
+    private val onContactSeen: (staticPublic: ByteArray) -> Unit = {},
+    /**
+     * Фоновый поиск, пока канал включён: каждые [autoScanIntervalMs] мс сканировать [autoScanDurationMs] мс, чтобы очередь исходящих находила
+     * контакты рядом без ручного «Найти устройства». 0 — отключено. Цена — ~10 % времени сканирования (1 из 10 с при 60/6 с).
+     */
+    private val autoScanIntervalMs: Long = 0L,
+    private val autoScanDurationMs: Long = 6_000L
 ) {
     private val ownStatic: ByteArray by lazy { keyManager.getOrCreateIdentity().x25519Public }
 
@@ -98,6 +106,8 @@ class DirectBleLink(
     private var advertiseJob: Job? = null
     private var acceptJob: Job? = null
     private var scanJob: Job? = null
+    private var autoScanJob: Job? = null
+    private val lastSeenAt = HashMap<String, Long>()
 
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
@@ -119,6 +129,12 @@ class DirectBleLink(
             }
         }
         acceptJob = radio.incomingConnections.onEach { pipe -> scope.launch { acceptIncoming(pipe) } }.launchIn(scope)
+        if (autoScanIntervalMs > 0) autoScanJob = scope.launch {
+            while (true) {
+                delay(autoScanIntervalMs)
+                if (!_scanning.value) startScan(autoScanDurationMs, reset = false)
+            }
+        }
         note("включено")
         return true
     }
@@ -127,6 +143,7 @@ class DirectBleLink(
     fun stop() {
         advertiseJob?.cancel(); advertiseJob = null
         acceptJob?.cancel(); acceptJob = null
+        autoScanJob?.cancel(); autoScanJob = null
         stopScan()
         synchronized(lock) { wanted.clear() }
         radio.stopAdvertising()
@@ -139,11 +156,10 @@ class DirectBleLink(
     // ---------- сканирование ----------
 
     /** Ищет устройства Privet рядом [durationMs] мс; результаты — в [nearby]. */
-    fun startScan(durationMs: Long = 15_000L) {
+    fun startScan(durationMs: Long = 15_000L, reset: Boolean = true) {
         if (_scanning.value) return
         radio.unavailableReason()?.let { _error.value = BleError.UNAVAILABLE; note("недоступно: $it"); return }
-        _error.value = null
-        _nearby.value = emptyList()
+        if (reset) { _error.value = null; _nearby.value = emptyList() }
         _scanning.value = true
         note("поиск устройств рядом")
         val job = scope.launch {
@@ -166,6 +182,11 @@ class DirectBleLink(
         val device = NearbyDevice(s.deviceId, known?.alias ?: BleTag.displayName(s.tag), known, s.rssi, t)
         _nearby.value = (_nearby.value.filterNot { it.deviceId == s.deviceId } + device)
             .filter { t - it.seenAt <= sightingTtlMs }.sortedByDescending { it.rssi }
+        if (known != null) {
+            val k = hex(known.staticPublic)
+            val prev = synchronized(lock) { lastSeenAt.put(k, t) }
+            if (prev == null || t - prev >= sightingTtlMs) onContactSeen(known.staticPublic)
+        }
     }
 
     // ---------- подключение ----------
@@ -224,7 +245,9 @@ class DirectBleLink(
             if (keepNew) {
                 while (live.size >= maxConnections) {
                     val lru = live.values.minByOrNull { it.lastActivity } ?: break
-                    victims += lru.session; live.remove(hex(lru.remote)); note("лимит $maxConnections соединений: закрыто самое давнее")
+                    // Вытесненное по лимиту переподключать нельзя (иначе соединения вытесняют друг друга по кругу): снимаем и «нужность».
+                    victims += lru.session; live.remove(hex(lru.remote)); wanted -= hex(lru.remote)
+                    note("лимит $maxConnections соединений: закрыто самое давнее")
                 }
                 live[key] = Live(session, remote, deviceId, weInitiated, now())
             }
