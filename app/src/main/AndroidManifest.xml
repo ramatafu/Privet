@@ -31,6 +31,8 @@
          ACCESS_FINE_LOCATION (runtime, без неё система не отдаёт результаты BLE-сканирования). -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <!-- Прямой BLE телефон ↔ телефон (L9): телефон рекламирует сервис Privet и принимает подключения (API 31+; раньше хватает BLUETOOTH_ADMIN). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />

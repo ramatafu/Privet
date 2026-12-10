@@ -123,14 +123,18 @@ object AppModule {
         keys: com.ramka.domain.group.GroupKeyStore,
         attemptDelivery: AttemptDeliveryUseCase,
         policy: com.ramka.domain.model.OutboxPolicyResolver,
-        meshtastic: com.ramka.data.repository.MeshtasticTransportRepository
+        meshtastic: com.ramka.data.repository.MeshtasticTransportRepository,
+        directBle: com.ramka.network.ble.DirectBleLink
     ) = com.ramka.domain.group.GroupService(
         groups, contacts, keys, com.ramka.crypto.group.XChaChaGroupCipher(),
         send = { contactId, payload -> attemptDelivery(contactId, payload) },
         policy = policy,
         failure = { meshtastic.lastFailure },
         onIncomingText = { com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx) },
-        onInviteReceived = { com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx) }
+        onInviteReceived = { com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx) },
+        // Пока прямой BLE включён: помощь пересылкой (дальность) и повтор без подтверждения (соединение могло закрыться, не прочитав пакет)
+        assistRelay = { directBle.enabled.value },
+        ackTimeoutMs = { if (directBle.enabled.value) 15_000L else 0L }
     )
 
     /** Периодическая «заправка» очереди доставки по участникам группы (пока процесс жив). */
@@ -339,7 +343,58 @@ object AppModule {
         lan: LanTransportRepository,
         lora: MeshtasticTransportRepository,
         activeChannels: ActiveChannelTracker
-    ): TransportRepository = CompositeTransportRepository(lan = lan, lora = lora, onChannelUsed = activeChannels::report)
+        ble: com.ramka.network.ble.BleDirectTransportRepository
+    ): TransportRepository = CompositeTransportRepository(lan = lan, lora = lora, ble = ble, onChannelUsed = activeChannels::report)
+
+    // ---------- прямой BLE телефон ↔ телефон (L9) ----------
+
+    @Provides
+    @Singleton
+    fun provideDirectBleRadio(@dagger.hilt.android.qualifiers.ApplicationContext ctx: Context): com.ramka.network.ble.BleRadio =
+        com.ramka.app.ble.direct.AndroidBleRadio(ctx)
+
+    /**
+     * Прямой BLE. Контакты для узнавания по тегу и проверки входящих — все с ключами Noise (QR-контакты); «Избранное» и LoRa-пары (ключ — производный
+     * идентификатор пары) исключены. Появление контакта рядом или соединение с ним — повод повторить очередь исходящих (личных и групповых): так же,
+     * как при появлении LAN-собеседника. `Lazy` разрывает цикл Hilt (очередь → транспорт → этот канал → очередь).
+     */
+    @Provides
+    @Singleton
+    fun provideDirectBleLink(
+        appScope: CoroutineScope,
+        radio: com.ramka.network.ble.BleRadio,
+        keyManager: KeyManager,
+        contactRepository: ContactRepository,
+        resender: dagger.Lazy<com.ramka.app.outbox.ConnectionRestoredResender>,
+        groups: dagger.Lazy<com.ramka.domain.group.GroupService>
+    ): com.ramka.network.ble.DirectBleLink {
+        val reachable: (ByteArray) -> Unit = { staticKey ->
+            resender.get().onConnectionAvailable()
+            appScope.launch {
+                contactRepository.observeContacts().first().firstOrNull { it.publicKey.contentEquals(staticKey) }
+                    ?.let { groups.get().onContactReachable(it.localId) }
+            }
+        }
+        return com.ramka.network.ble.DirectBleLink(
+            appScope, radio, keyManager,
+            contacts = {
+                contactRepository.observeContacts().first()
+                    .filter { !it.isSelf && it.publicKey.size == 32 && it.signingPublicKey.size == 32 }
+                    .map { com.ramka.network.ble.BleContactKeys(it.publicKey, it.signingPublicKey, it.alias) }
+            },
+            onPeerConnected = reachable, onContactSeen = reachable,
+            autoScanIntervalMs = 60_000L, autoScanDurationMs = 6_000L
+        )
+    }
+
+    @Provides
+    @Singleton
+    fun provideBleDirectTransport(link: com.ramka.network.ble.DirectBleLink) = com.ramka.network.ble.BleDirectTransportRepository(link)
+
+    @Provides
+    @Singleton
+    fun provideDirectBleController(appScope: CoroutineScope, mode: com.ramka.app.mesh.SwitchableMeshLink, link: com.ramka.network.ble.DirectBleLink) =
+        com.ramka.app.ble.direct.DirectBleController(appScope, mode, link)
 
     @Provides
     @Singleton

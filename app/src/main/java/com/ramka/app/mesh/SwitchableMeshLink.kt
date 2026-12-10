@@ -26,12 +26,17 @@ enum class RadioMode {
     /** Реальная нода по BLE ([BleMeshLink]); подключение к конкретной ноде — отдельным действием (поиск и «Подключиться»). */
     BLE_MESH,
     /** Реальная нода по Wi-Fi ([TcpMeshLink], TCP-порт 4403); адрес ноды вводится на экране «Подключить ноду (Wi-Fi)». */
-    TCP_MESH
+    TCP_MESH,
+    /**
+     * Прямой BLE телефон ↔ телефон ([com.ramka.network.ble.DirectBleLink], L9): ноды Meshtastic нет, радио-линк не используется (как в [LAN]),
+     * а BLE-канал между телефонами включается отдельно ([com.ramka.app.ble.direct.DirectBleController]) и участвует в выборе канала доставки.
+     */
+    DIRECT_BLE
 }
 
 /**
  * [MeshLink] с переключаемым источником. В release-сборке режим всегда [RadioMode.LAN] (экран «Радио» есть только в debug).
- * Смена режима отключает покинутый источник; выбор [RadioMode.BLE_MESH] и [RadioMode.TCP_MESH] сам к ноде не подключает.
+ * Смена режима отключает покинутый источник; выбор [RadioMode.BLE_MESH] и [RadioMode.TCP_MESH] сам к ноде не подключает; [RadioMode.DIRECT_BLE] ноду не использует.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwitchableMeshLink(scope: CoroutineScope, val sim: SimMeshLink, val ble: BleMeshLink, val tcp: TcpMeshLink) : MeshLink {
@@ -48,7 +53,7 @@ class SwitchableMeshLink(scope: CoroutineScope, val sim: SimMeshLink, val ble: B
             RadioMode.SIM_MESH -> sim.disconnectLink()
             RadioMode.BLE_MESH -> ble.disconnectUser()
             RadioMode.TCP_MESH -> tcp.disconnectUser()
-            RadioMode.LAN -> Unit
+            RadioMode.LAN, RadioMode.DIRECT_BLE -> Unit
         }
         if (mode == RadioMode.SIM_MESH) sim.connect()
         _mode.value = mode
@@ -58,7 +63,7 @@ class SwitchableMeshLink(scope: CoroutineScope, val sim: SimMeshLink, val ble: B
     override val connected: StateFlow<Boolean> =
         _mode.flatMapLatest { m ->
             when (m) {
-                RadioMode.LAN -> flowOf(false)
+                RadioMode.LAN, RadioMode.DIRECT_BLE -> flowOf(false)
                 RadioMode.SIM_MESH -> sim.connected
                 RadioMode.BLE_MESH -> ble.connected
                 RadioMode.TCP_MESH -> tcp.connected
@@ -66,7 +71,7 @@ class SwitchableMeshLink(scope: CoroutineScope, val sim: SimMeshLink, val ble: B
         }.stateIn(scope, SharingStarted.Eagerly, false)
 
     private fun active(): MeshLink? = when (_mode.value) {
-        RadioMode.LAN -> null
+        RadioMode.LAN, RadioMode.DIRECT_BLE -> null
         RadioMode.SIM_MESH -> sim
         RadioMode.BLE_MESH -> ble
         RadioMode.TCP_MESH -> tcp
