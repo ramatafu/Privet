@@ -16,7 +16,11 @@ import kotlinx.coroutines.flow.onEach
 class DirectBleController(private val scope: CoroutineScope, private val mode: SwitchableMeshLink, private val link: DirectBleLink) {
     fun start() {
         mode.mode.distinctUntilChanged().onEach { m ->
-            if (m == RadioMode.DIRECT_BLE) link.start() else if (link.enabled.value) link.stop()
+            if (m == RadioMode.DIRECT_BLE) {
+                link.start()
+            } else if (link.enabled.value) {
+                link.stop()
+            }
         }.launchIn(scope)
     }
 }

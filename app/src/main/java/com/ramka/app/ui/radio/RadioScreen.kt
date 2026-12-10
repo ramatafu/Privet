@@ -35,7 +35,7 @@ import com.ramka.network.mesh.TcpState
 /** dev-экран «Радио». Маршрут регистрируется только при `BuildConfig.DEBUG` (см. RamkaNavHost). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RadioScreen(onBack: () -> Unit, onOpenWifiNode: () -> Unit = {}, viewModel: RadioViewModel = hiltViewModel()) {
+fun RadioScreen(onBack: () -> Unit, onOpenWifiNode: () -> Unit = {}, onOpenBlePhone: () -> Unit = {}, viewModel: RadioViewModel = hiltViewModel()) {
     val mode by viewModel.mode.collectAsState()
     val state by viewModel.radioState.collectAsState()
     val nodes by viewModel.nodes.collectAsState()
@@ -121,6 +121,7 @@ fun RadioScreen(onBack: () -> Unit, onOpenWifiNode: () -> Unit = {}, viewModel: 
             ModeRow("SimMeshLink (симуляция ноды)", mode == RadioMode.SIM_MESH, true) { viewModel.selectMode(RadioMode.SIM_MESH) }
             ModeRow("BleMeshLink (нода по Bluetooth)", mode == RadioMode.BLE_MESH, true) { viewModel.selectMode(RadioMode.BLE_MESH) }
             ModeRow("TcpMeshLink (нода по Wi-Fi)", mode == RadioMode.TCP_MESH, true) { viewModel.selectMode(RadioMode.TCP_MESH) }
+            ModeRow("DirectBleLink (телефон по Bluetooth, без ноды)", mode == RadioMode.DIRECT_BLE, true) { viewModel.selectMode(RadioMode.DIRECT_BLE) }
 
             Text(
                 when (val s = state) {
@@ -189,6 +190,13 @@ fun RadioScreen(onBack: () -> Unit, onOpenWifiNode: () -> Unit = {}, viewModel: 
                         ) { Text("Подключиться") }
                     }
                 }
+            }
+
+            if (mode == RadioMode.DIRECT_BLE) {
+                HorizontalDivider()
+                Text("Телефон по Bluetooth", style = MaterialTheme.typography.titleMedium)
+                Text("Прямая связь с телефоном Privet рядом (~10 м), без ноды, Wi-Fi и серверов.", style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = onOpenBlePhone, modifier = Modifier.fillMaxWidth()) { Text("Подключить телефон (BLE)…") }
             }
 
             if (mode == RadioMode.TCP_MESH) {

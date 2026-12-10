@@ -11,6 +11,7 @@ import com.ramka.app.ui.about.AboutScreen
 import com.ramka.app.ui.groups.GroupCreateScreen
 import com.ramka.app.ui.groups.GroupScreen
 import com.ramka.app.ui.radio.RadioScreen
+import com.ramka.app.ui.radio.BlePhoneScreen
 import com.ramka.app.ui.radio.TcpNodeScreen
 import com.ramka.app.ui.chat.ChatScreen
 import com.ramka.app.ui.contacts.ContactsScreen
@@ -29,6 +30,7 @@ object Routes {
     const val GROUP = "group/{groupId}"
     const val RADIO = "radio" // только debug-сборка
     const val RADIO_WIFI = "radio_wifi" // только debug-сборка: «Подключить ноду (Wi-Fi)»
+    const val RADIO_BLE_PHONE = "radio_ble_phone" // только debug-сборка: «Подключить телефон (BLE)»
 
     fun chat(contactId: String) = "chat/$contactId"
     fun group(groupId: String) = "group/$groupId"
@@ -88,9 +90,13 @@ fun RamkaNavHost() {
 
         if (BuildConfig.DEBUG) {
             composable(Routes.RADIO) {
-                RadioScreen(onBack = { navController.popBackStack() }, onOpenWifiNode = { navController.navigate(Routes.RADIO_WIFI) })
+                RadioScreen(onBack = { navController.popBackStack() }, onOpenWifiNode = { navController.navigate(Routes.RADIO_WIFI) },
+                    onOpenBlePhone = { navController.navigate(Routes.RADIO_BLE_PHONE) })
             }
             composable(Routes.RADIO_WIFI) { TcpNodeScreen(onBack = { navController.popBackStack() }) }
+            composable(Routes.RADIO_BLE_PHONE) {
+                BlePhoneScreen(onBack = { navController.popBackStack() }, onShowQr = { navController.navigate(Routes.QR) })
+            }
         }
 
         composable(Routes.ABOUT) {
