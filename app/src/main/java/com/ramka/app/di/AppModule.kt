@@ -378,16 +378,18 @@ object AppModule {
                 com.ramka.app.files.AndroidIncomingFileStore.transferIdFrom(body.uri)
                     ?.let { incomingFileStore.deleteStoredFile(it) }
             }
+        },
+        // Именованный аргумент: завершающая лямбда привязалась бы к последнему параметру (groupService), а не к этому.
+        onIncomingTextSaved = { saved ->
+            val body = saved.body
+            if (body is com.ramka.domain.model.MessageBody.Text && body.text == OfflineFileSignal.TEXT) {
+                // Собеседник не смог передать нам файл: показываем понятное уведомление вместо общего.
+                com.ramka.app.notifications.RamkaNotifications.showFileSignalNotification(ctx)
+            } else {
+                com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx)
+            }
         }
-    ) { saved ->
-        val body = saved.body
-        if (body is com.ramka.domain.model.MessageBody.Text && body.text == OfflineFileSignal.TEXT) {
-            // Собеседник не смог передать нам файл: показываем понятное уведомление вместо общего.
-            com.ramka.app.notifications.RamkaNotifications.showFileSignalNotification(ctx)
-        } else {
-            com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx)
-        }
-    }
+    )
 
     @Provides
     fun provideAttemptDeliveryUseCase(
