@@ -78,7 +78,7 @@ class DirectBleLinkTest {
         assertArrayEquals(p.b.staticPublic, onA.staticPublic); assertArrayEquals(p.a.staticPublic, onB.staticPublic)
         assertTrue(onA.weInitiated); assertFalse(onB.weInitiated)
         assertTrue(p.a.link.isConnected(p.b.staticPublic) && p.b.link.isConnected(p.a.staticPublic))
-        assertEquals(1, p.a.connectedEvents.size + p.b.connectedEvents.size - 1)
+        until { p.a.connectedEvents.size == 1 && p.b.connectedEvents.size == 1 } // каждая сторона получает «подключён» ровно один раз
         p.close()
     }
 
