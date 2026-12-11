@@ -1,5 +1,7 @@
 package com.ramka.app.ui.groups
 
+
+
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -41,6 +43,11 @@ import com.ramka.app.ui.theme.RamkaAccent
 import com.ramka.domain.group.GroupWire
 import com.ramka.domain.model.MessageDirection
 import kotlinx.coroutines.launch
+
+private const val MAX_NAME = 50
+
+
+
 
 /** Экран «Создать группу»: название и участники из контактов (минимум 2, всего до 20 с вами). Приглашения уходят существующим транспортом. */
 @OptIn(ExperimentalMaterial3Api::class)

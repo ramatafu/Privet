@@ -349,7 +349,7 @@ object AppModule {
     fun provideTransportRepository(
         lan: LanTransportRepository,
         lora: MeshtasticTransportRepository,
-        activeChannels: ActiveChannelTracker
+        activeChannels: ActiveChannelTracker,
         ble: com.ramka.network.ble.BleDirectTransportRepository
     ): TransportRepository = CompositeTransportRepository(lan = lan, lora = lora, ble = ble, onChannelUsed = activeChannels::report)
 

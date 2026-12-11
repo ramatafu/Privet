@@ -1,4 +1,4 @@
-.gradle/
+﻿.gradle/
 build/
 .idea/
 *.iml
@@ -20,15 +20,15 @@ captures/
 build_OLD_APP/
 build_OLD_ROOT/
 app/build_OLD_APP/
-*.apk
-# === КРИТИЧНО: Локальные базы данных и кэш ===
+
+# Databases and cache
 *.db
 *.db-shm
 *.db-wal
 *.db-journal
 databases/
 
-# === Ключи подписи и секреты ===
+# Keys and secrets
 *.jks
 *.keystore
 *.p12
@@ -37,7 +37,6 @@ secrets.xml
 secrets.properties
 keystore.properties
 
-# === Системный мусор ===
+# System files
 .DS_Store
 Thumbs.db
-
