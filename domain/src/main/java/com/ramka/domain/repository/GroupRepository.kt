@@ -31,6 +31,12 @@ interface GroupRepository {
     suspend fun insertMessage(message: GroupMessage): Boolean
     suspend fun updateMessageStatus(id: String, status: MessageStatus)
 
+    /** «Удалить у меня»: убирает сообщение и его очередь отправки; остальные ничего не узнают. */
+    suspend fun deleteMessage(id: String)
+
+    suspend fun incrementUnread(groupId: String)
+    suspend fun resetUnread(groupId: String)
+
     suspend fun upsertDelivery(delivery: GroupDelivery)
     suspend fun getDelivery(messageId: String, contactId: String): GroupDelivery?
     suspend fun deliveriesOf(messageId: String): List<GroupDelivery>

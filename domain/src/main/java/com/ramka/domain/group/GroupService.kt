@@ -337,6 +337,14 @@ class GroupService(
         acknowledge()
     }
 
+    // ---------- чат ----------
+
+    /** 🗑️ Удалить у меня (как в личном чате): сообщение и его очередь отправки. Собеседники ничего не узнают. */
+    suspend fun deleteMessageLocally(messageId: String) = repo.deleteMessage(messageId)
+
+    /** Чат открыт/виден: непрочитанные обнуляются. */
+    suspend fun markRead(groupId: String) = repo.resetUnread(groupId)
+
     // ---------- выход ----------
 
     /** Локально удаляет группу и ключ. Остальные не уведомляются (сервера нет); группа у них продолжает работать. */

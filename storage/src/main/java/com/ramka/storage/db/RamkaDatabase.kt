@@ -13,7 +13,7 @@ import net.sqlcipher.database.SupportFactory
         ContactEntity::class, MessageEntity::class, OutboxEntity::class, GroupEntity::class, GroupMemberEntity::class,
         GroupRosterEntity::class, GroupMessageEntity::class, GroupDeliveryEntity::class, GroupInviteEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 abstract class RamkaDatabase : RoomDatabase() {
@@ -187,6 +187,13 @@ abstract class RamkaDatabase : RoomDatabase() {
             }
         }
 
+        /** v11 -> v12 (L10): счётчик непрочитанных у групп — группы показываются в общем списке чатов с тем же бейджем, что у личных. */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `unreadCount` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /**
          * Пароль БД — случайный ключ, сгенерированный один раз и хранящийся
          * в [com.ramka.crypto.securestorage.SecureKeyStore] (вызывающая сторона
@@ -196,7 +203,7 @@ abstract class RamkaDatabase : RoomDatabase() {
             val factory = SupportFactory(passphrase)
             return Room.databaseBuilder(context, RamkaDatabase::class.java, "ramka.db")
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .build()
         }
     }

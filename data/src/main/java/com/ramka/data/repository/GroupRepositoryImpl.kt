@@ -41,13 +41,16 @@ class GroupRepositoryImpl(private val dao: GroupDao) : GroupRepository {
         dao.insertGroupFull(
             GroupEntity(
                 group.groupId, group.name, ByteArray(0), group.keyEpoch, group.createdAtEpochMillis, group.isCreator,
-                group.creatorContactId, group.selfMemberId, group.creatorMemberId
+                group.creatorContactId, group.selfMemberId, group.creatorMemberId, group.unreadCount
             ),
             group.members.map { GroupMemberEntity(group.groupId, it, group.contactMemberIds[it].orEmpty()) },
             group.roster.map { GroupRosterEntity(group.groupId, it.memberId, it.name, it.joined) }
         )
     }
 
+    override suspend fun incrementUnread(groupId: String) = dao.incrementUnread(groupId)
+    override suspend fun resetUnread(groupId: String) = dao.resetUnread(groupId)
+    override suspend fun deleteMessage(id: String) = dao.deleteMessageLocally(id)
     override suspend fun markJoined(groupId: String, memberId: String) = dao.markJoined(groupId, memberId)
     override suspend fun bindMember(groupId: String, contactId: String, memberId: String) = dao.bindMember(groupId, contactId, memberId)
     override suspend fun unbindMember(groupId: String, memberId: String) = dao.unbindMember(groupId, memberId)
@@ -76,7 +79,7 @@ class GroupRepositoryImpl(private val dao: GroupDao) : GroupRepository {
     private fun GroupEntity.toDomain(members: List<GroupMemberEntity>, roster: List<GroupRosterEntity>, last: GroupMessageEntity?) = Group(
         groupId, name, members.map { it.contactId }, groupKey, keyEpoch, createdAtEpochMillis, isCreator, creatorContactId, selfMemberId, creatorMemberId,
         members.filter { it.memberId.isNotEmpty() }.associate { it.contactId to it.memberId },
-        roster.map { RosterEntry(it.memberId, it.name, it.joined) }, last?.toDomain()
+        roster.map { RosterEntry(it.memberId, it.name, it.joined) }, last?.toDomain(), unreadCount
     )
 
     private fun GroupMessageEntity.toDomain() = GroupMessage(

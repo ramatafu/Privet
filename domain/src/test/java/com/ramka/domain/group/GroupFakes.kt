@@ -55,8 +55,8 @@ class InMemoryGroupRepository : GroupRepository {
     override fun observeGroup(groupId: String): Flow<Group?> = groups.map { it[groupId] }
     override suspend fun getGroup(groupId: String) = groups.value[groupId]
     override suspend fun insertGroup(group: Group) { groups.value = groups.value + (group.groupId to group) }
-    private fun Group.with(links: Map<String, String> = contactMemberIds, roster: List<RosterEntry> = this.roster) =
-        Group(groupId, name, links.keys.toList(), groupKey, keyEpoch, createdAtEpochMillis, isCreator, creatorContactId, selfMemberId, creatorMemberId, links, roster)
+    private fun Group.with(links: Map<String, String> = contactMemberIds, roster: List<RosterEntry> = this.roster, unread: Int = unreadCount) =
+        Group(groupId, name, links.keys.toList(), groupKey, keyEpoch, createdAtEpochMillis, isCreator, creatorContactId, selfMemberId, creatorMemberId, links, roster, null, unread)
 
     override suspend fun markJoined(groupId: String, memberId: String) {
         val g = groups.value[groupId] ?: return
@@ -84,6 +84,11 @@ class InMemoryGroupRepository : GroupRepository {
     override suspend fun updateMessageStatus(id: String, status: MessageStatus) {
         messages.value = messages.value.map { if (it.id == id) GroupMessage(it.id, it.groupId, it.senderMemberId, it.text, it.encryptedPayload, it.outgoing, status, it.timestamp) else it }
     }
+    override suspend fun deleteMessage(id: String) {
+        messages.value = messages.value.filter { it.id != id }; deliveries.value = deliveries.value.filter { it.messageId != id }
+    }
+    override suspend fun incrementUnread(groupId: String) { val g = groups.value[groupId] ?: return; groups.value = groups.value + (groupId to g.with(unread = g.unreadCount + 1)) }
+    override suspend fun resetUnread(groupId: String) { val g = groups.value[groupId] ?: return; groups.value = groups.value + (groupId to g.with(unread = 0)) }
     override suspend fun upsertDelivery(delivery: GroupDelivery) {
         deliveries.value = deliveries.value.filterNot { it.messageId == delivery.messageId && it.contactId == delivery.contactId } + delivery
     }

@@ -107,8 +107,8 @@ class MemGroups : GroupRepository {
     val messages = MutableStateFlow<List<GroupMessage>>(emptyList())
     val deliveries = MutableStateFlow<List<GroupDelivery>>(emptyList())
     val invites = MutableStateFlow<Map<String, PendingGroupInvite>>(emptyMap())
-    private fun Group.with(links: Map<String, String> = contactMemberIds, roster: List<RosterEntry> = this.roster) =
-        Group(groupId, name, links.keys.toList(), groupKey, keyEpoch, createdAtEpochMillis, isCreator, creatorContactId, selfMemberId, creatorMemberId, links, roster)
+    private fun Group.with(links: Map<String, String> = contactMemberIds, roster: List<RosterEntry> = this.roster, unread: Int = unreadCount) =
+        Group(groupId, name, links.keys.toList(), groupKey, keyEpoch, createdAtEpochMillis, isCreator, creatorContactId, selfMemberId, creatorMemberId, links, roster, null, unread)
     override fun observeGroups() = groups.map { it.values.toList() }
     override fun observeGroup(groupId: String) = groups.map { it[groupId] }
     override suspend fun getGroup(groupId: String) = groups.value[groupId]
@@ -121,6 +121,9 @@ class MemGroups : GroupRepository {
     override suspend fun getMessage(id: String) = messages.value.firstOrNull { it.id == id }
     override suspend fun insertMessage(message: GroupMessage): Boolean = synchronized(this) { if (messages.value.any { it.id == message.id }) false else { messages.value = messages.value + message; true } }
     override suspend fun updateMessageStatus(id: String, status: MessageStatus) { messages.value = messages.value.map { if (it.id == id) GroupMessage(it.id, it.groupId, it.senderMemberId, it.text, it.encryptedPayload, it.outgoing, status, it.timestamp) else it } }
+    override suspend fun deleteMessage(id: String) { messages.value = messages.value.filter { it.id != id }; deliveries.value = deliveries.value.filter { it.messageId != id } }
+    override suspend fun incrementUnread(groupId: String) { val g = groups.value[groupId] ?: return; groups.value = groups.value + (groupId to g.with(unread = g.unreadCount + 1)) }
+    override suspend fun resetUnread(groupId: String) { val g = groups.value[groupId] ?: return; groups.value = groups.value + (groupId to g.with(unread = 0)) }
     override suspend fun upsertDelivery(delivery: GroupDelivery) { synchronized(this) { deliveries.value = deliveries.value.filterNot { it.messageId == delivery.messageId && it.contactId == delivery.contactId } + delivery } }
     override suspend fun getDelivery(messageId: String, contactId: String) = deliveries.value.firstOrNull { it.messageId == messageId && it.contactId == contactId }
     override suspend fun deliveriesOf(messageId: String) = deliveries.value.filter { it.messageId == messageId }

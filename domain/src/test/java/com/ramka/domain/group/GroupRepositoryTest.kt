@@ -166,4 +166,43 @@ class GroupRepositoryTest {
         n["X"].service.onDeliveredAck("X>nobody", "55555555-5555-5555-5555-555555555555")
         assertTrue(n["X"].repo.messages.value.none { it.groupId == g })
     }
+
+    // ---------- чат группы как личный чат: «удалить у меня» и непрочитанные ----------
+
+    @Test fun `delete for me removes the message and its queue, the others keep theirs`() = runBlocking {
+        val (n, g) = joined(); n.online["B"] = false
+        val m = n["A"].service.sendText(g, "уберу у себя")
+        assertTrue(n["A"].repo.deliveriesOf(m.id).isNotEmpty())
+        n["A"].service.deleteMessageLocally(m.id)
+        assertNull(n["A"].repo.getMessage(m.id)); assertTrue(n["A"].repo.deliveriesOf(m.id).isEmpty())
+        assertEquals("у других сообщение остаётся", listOf("уберу у себя"), texts(n, "X", g))
+        n.online["B"] = true; n.tick(3_600_000)
+        assertTrue("после удаления у себя повторов нет", texts(n, "B", g).isEmpty())
+    }
+
+    @Test fun `deleting an unknown message is harmless`() = runBlocking {
+        val (n, g) = joined()
+        n["A"].service.deleteMessageLocally("77777777-7777-7777-7777-777777777777")
+        assertTrue(n["A"].repo.getGroup(g) != null)
+    }
+
+    @Test fun `unread counter goes up and is reset when the chat is read`() = runBlocking {
+        val (n, g) = joined()
+        n["A"].repo.incrementUnread(g); n["A"].repo.incrementUnread(g)
+        assertEquals(2, n["A"].repo.getGroup(g)!!.unreadCount)
+        n["A"].service.markRead(g)
+        assertEquals(0, n["A"].repo.getGroup(g)!!.unreadCount)
+    }
+
+    @Test fun `incoming text callback fires once per new message and not for duplicates`() = runBlocking {
+        val (n, g) = joined()
+        val seen = ArrayList<String>()
+        n["A"].service = GroupService(n["A"].repo, n["A"].contacts, n["A"].keys, TestCipher(), send = { _, _ -> true }, onIncomingText = { seen += it.text })
+        val m = n["X"].service.sendText(g, "раз")
+        assertEquals(listOf("раз"), seen)
+        n["A"].service.handleIncoming("A>X", AppMessage.Text(m.id, GroupWire.wrap(m.encryptedPayload))) {}  // дубликат
+        assertEquals(listOf("раз"), seen)
+        n["X"].service.sendText(g, "два")
+        assertEquals(listOf("раз", "два"), seen)
+    }
 }

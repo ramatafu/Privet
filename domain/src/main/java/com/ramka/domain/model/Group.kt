@@ -18,7 +18,8 @@ import com.ramka.domain.group.RosterEntry
  * @param creatorMemberId идентификатор создателя внутри группы
  * @param contactMemberIds только у создателя: какой контакт какому участнику группы соответствует
  * @param roster все участники группы с короткими именами и признаком «принял приглашение»
- * @param lastMessage последнее сообщение — для списка групп
+ * @param lastMessage последнее сообщение группы
+ * @param unreadCount непрочитанные входящие: бейдж в общем списке чатов, как у личных (сбрасывается при открытии чата)
  */
 class Group(
     val groupId: String,
@@ -33,13 +34,14 @@ class Group(
     val creatorMemberId: String = "",
     val contactMemberIds: Map<String, String> = emptyMap(),
     val roster: List<RosterEntry> = emptyList(),
-    val lastMessage: GroupMessage? = null
+    val lastMessage: GroupMessage? = null,
+    val unreadCount: Int = 0
 ) {
     override fun equals(other: Any?): Boolean =
         other is Group && groupId == other.groupId && name == other.name && members == other.members &&
             keyEpoch == other.keyEpoch && createdAtEpochMillis == other.createdAtEpochMillis && isCreator == other.isCreator &&
             creatorContactId == other.creatorContactId && selfMemberId == other.selfMemberId && roster == other.roster &&
-            lastMessage == other.lastMessage
+            lastMessage == other.lastMessage && unreadCount == other.unreadCount
 
     override fun hashCode(): Int = groupId.hashCode()
 }

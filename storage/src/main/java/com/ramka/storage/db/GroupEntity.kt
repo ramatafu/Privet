@@ -20,7 +20,9 @@ data class GroupEntity(
     val creatorContactId: String?,
     /** Идентификатор этого устройства внутри группы. */
     val selfMemberId: String,
-    val creatorMemberId: String
+    val creatorMemberId: String,
+    /** Непрочитанные входящие сообщения группы (миграция 11 -> 12); сбрасывается при открытии чата, как `contacts.unreadCount`. */
+    val unreadCount: Int = 0
 )
 
 /**
@@ -157,6 +159,12 @@ interface GroupDao {
         insertMembers(listOf(GroupMemberEntity(groupId, contactId, memberId)))
     }
 
+    @Query("UPDATE `groups` SET unreadCount = unreadCount + 1 WHERE groupId = :groupId")
+    suspend fun incrementUnread(groupId: String)
+
+    @Query("UPDATE `groups` SET unreadCount = 0 WHERE groupId = :groupId AND unreadCount != 0")
+    suspend fun resetUnread(groupId: String)
+
     @Query("DELETE FROM `groups` WHERE groupId = :groupId")
     suspend fun deleteGroup(groupId: String)
 
@@ -175,6 +183,19 @@ interface GroupDao {
     /** -1, если сообщение с таким id уже есть. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessage(message: GroupMessageEntity): Long
+
+    @Query("DELETE FROM group_messages WHERE id = :id")
+    suspend fun deleteMessageRow(id: String)
+
+    @Query("DELETE FROM group_deliveries WHERE messageId = :id")
+    suspend fun deleteDeliveriesOf(id: String)
+
+    /** «Удалить у меня»: сообщение и его очередь отправки (как в личном чате). Остальные участники ничего не узнают. */
+    @Transaction
+    suspend fun deleteMessageLocally(id: String) {
+        deleteDeliveriesOf(id)
+        deleteMessageRow(id)
+    }
 
     @Query("UPDATE group_messages SET status = :status WHERE id = :id")
     suspend fun updateMessageStatus(id: String, status: String)

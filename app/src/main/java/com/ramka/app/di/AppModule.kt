@@ -124,13 +124,20 @@ object AppModule {
         attemptDelivery: AttemptDeliveryUseCase,
         policy: com.ramka.domain.model.OutboxPolicyResolver,
         meshtastic: com.ramka.data.repository.MeshtasticTransportRepository,
-        directBle: com.ramka.network.ble.DirectBleLink
+        directBle: com.ramka.network.ble.DirectBleLink,
+        activeChat: com.ramka.domain.util.ActiveChatTracker
     ) = com.ramka.domain.group.GroupService(
         groups, contacts, keys, com.ramka.crypto.group.XChaChaGroupCipher(),
         send = { contactId, payload -> attemptDelivery(contactId, payload) },
         policy = policy,
         failure = { meshtastic.lastFailure },
-        onIncomingText = { com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx) },
+        // Как у личных чатов: пока чат группы открыт — ни уведомления, ни непрочитанных; иначе +1 к бейджу в списке и уведомление.
+        onIncomingText = { m ->
+            if (!activeChat.isOpen(com.ramka.domain.group.GroupChatKey.of(m.groupId))) {
+                groups.incrementUnread(m.groupId)
+                com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx)
+            }
+        },
         onInviteReceived = { com.ramka.app.notifications.RamkaNotifications.showNewMessageNotification(ctx) },
         // Пока прямой BLE включён: помощь пересылкой (дальность) и повтор без подтверждения (соединение могло закрыться, не прочитав пакет)
         assistRelay = { directBle.enabled.value },
