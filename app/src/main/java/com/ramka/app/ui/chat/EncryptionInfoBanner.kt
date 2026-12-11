@@ -1,9 +1,11 @@
 package com.ramka.app.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,11 +29,12 @@ private const val ENCRYPTION_INFO_TEXT =
         "по LoRa — эпохи и хэш-храповик (в протоколе заложены, включение — в разработке)."
 
 /**
- * Системная подсказка о шифровании в начале чата. Не сообщение: без пузыря, времени, статуса и записи в БД.
+ * Системная подсказка о шифровании в начале чата. [extraLine] — добавочная строка (в группе: число участников); у личного чата `null`.
+ * Не сообщение: без пузыря, времени, статуса и записи в БД.
  * Текст по центру, приглушённого цвета, отступы сверху и снизу 16dp.
  */
 @Composable
-fun EncryptionInfoBanner(modifier: Modifier = Modifier) {
+fun EncryptionInfoBanner(modifier: Modifier = Modifier, extraLine: String? = null) {
     val color = MaterialTheme.colorScheme.secondary
     Row(
         modifier = modifier
@@ -47,12 +50,22 @@ fun EncryptionInfoBanner(modifier: Modifier = Modifier) {
             modifier = Modifier.size(14.dp)
         )
         Spacer(Modifier.width(6.dp))
-        Text(
-            text = ENCRYPTION_INFO_TEXT,
-            style = MaterialTheme.typography.labelMedium,
-            color = color,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f, fill = false)
-        )
+        if (extraLine == null) {
+            // Личный чат: разметка без изменений.
+            Text(
+                text = ENCRYPTION_INFO_TEXT,
+                style = MaterialTheme.typography.labelMedium,
+                color = color,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        } else {
+            // Группа: тот же текст и одна добавочная строка («Группа: N участников.»).
+            Column(modifier = Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(text = ENCRYPTION_INFO_TEXT, style = MaterialTheme.typography.labelMedium, color = color, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(4.dp))
+                Text(text = extraLine, style = MaterialTheme.typography.labelMedium, color = color, textAlign = TextAlign.Center)
+            }
+        }
     }
 }

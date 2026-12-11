@@ -74,7 +74,7 @@ data class OpenFileRequest(val uri: Uri, val mimeType: String?, val fileName: St
 private const val OPEN_TAG = "ChatOpenFile"
 
 /** «Внизу» для умной автопрокрутки: первый элемент виден и сдвинут не более чем на столько dp. */
-private const val NEAR_BOTTOM_DP = 100
+internal const val NEAR_BOTTOM_DP = 100
 
 // 2. Умное определение MIME-типа
 private fun resolveMimeType(context: Context, req: OpenFileRequest): String {
@@ -463,7 +463,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun MessageBubble(
+internal fun MessageBubble(
     message: Message,
     onRetryFile: (String) -> Unit,
     onRetryMessage: (String) -> Unit,
@@ -587,7 +587,7 @@ private fun StatusTicks(status: MessageStatus, onRetry: (() -> Unit)?) {
 }
 
 @Composable
-private fun MessageInputBar(
+internal fun MessageInputBar(
     text: String,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -676,7 +676,7 @@ private fun formatLocalTime(epochMillis: Long): String =
  * реально удаляется. Если удаление не состоялось и [removing] снова `false`, элемент так же плавно возвращается.
  */
 @Composable
-private fun FadeOutOnDelete(removing: Boolean, onFaded: () -> Unit, content: @Composable () -> Unit) {
+internal fun FadeOutOnDelete(removing: Boolean, onFaded: () -> Unit, content: @Composable () -> Unit) {
     val alpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (removing) 0f else 1f,
         animationSpec = androidx.compose.animation.core.tween(220),

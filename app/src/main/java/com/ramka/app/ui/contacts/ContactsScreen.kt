@@ -76,8 +76,10 @@ fun ContactsScreen(
     val groups by groupListViewModel.groups.collectAsState()
     val invites by groupListViewModel.invites.collectAsState()
     val groupError by groupListViewModel.error.collectAsState()
+    val groupChannels by groupListViewModel.channels.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
     val activeChannels by viewModel.activeChannels.collectAsState()
+    val chatEntries = remember(contacts, groups) { com.ramka.app.ui.groups.GroupChatPresenter.mergeChats(contacts, groups) { it.displayName() } }
 
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var menuContactId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -198,7 +200,7 @@ fun ContactsScreen(
                 NotificationPermissionUiState.NONE -> Unit
             }
 
-            if (contacts.isEmpty()) {
+            if (contacts.isEmpty() && groups.isEmpty()) {
                 EmptyContactsState(Modifier.weight(1f))
             } else {
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -213,29 +215,27 @@ fun ContactsScreen(
                         }
                     }
                     groupError?.let { err -> item(key = "group_error") { Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) } }
-                    items(groups, key = { "group_" + it.groupId }) { group ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { onOpenGroup(group.groupId) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ContactAvatar(alias = group.name, photoUri = null, size = 48.dp, isSelf = false)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(group.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(group.lastMessage?.text ?: "Группа · ${group.roster.size.coerceAtLeast(group.members.size + 1)} уч.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Группы и личные чаты — в одном списке и по одному правилу порядка (Избранное, затем с непрочитанными, затем по алфавиту).
+                    items(chatEntries, key = { it.key }) { entry ->
+                        when (entry) {
+                            is com.ramka.app.ui.groups.GroupChatPresenter.ChatEntry.Personal -> {
+                                val contact = entry.contact
+                                ContactRow(
+                                    contact = contact,
+                                    channel = activeChannels[contact.localId],
+                                    onClick = { onOpenChat(contact.localId) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menuContactId = contact.localId
+                                    }
+                                )
                             }
+                            is com.ramka.app.ui.groups.GroupChatPresenter.ChatEntry.Chat -> GroupChatRow(
+                                group = entry.group,
+                                channel = groupChannels[entry.group.groupId],
+                                onClick = { onOpenGroup(entry.group.groupId) }
+                            )
                         }
-                    }
-                    items(contacts, key = { it.localId }) { contact ->
-                        ContactRow(
-                            contact = contact,
-                            channel = activeChannels[contact.localId],
-                            onClick = { onOpenChat(contact.localId) },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                menuContactId = contact.localId
-                            }
-                        )
                     }
                     if (contacts.none { !it.isSelf }) {
                         item(key = "no_contacts_hint") { NoContactsHint() }
@@ -375,6 +375,41 @@ private fun ContactRow(contact: Contact, channel: TransportChannel?, onClick: ()
         if (hasUnread) {
             Spacer(Modifier.width(8.dp))
             UnreadBadge(count = contact.unreadCount)
+        }
+    }
+}
+
+/**
+ * Строка группы в общем списке — тот же вид, что у личного чата ([ContactRow]): аватар с первой буквой названия, название (жирное и акцентное при непрочитанных),
+ * значок канала, бейдж непрочитанных. Долгого нажатия у групп нет (меню действий с контактом к ним не относится).
+ */
+@Composable
+private fun GroupChatRow(group: com.ramka.domain.model.Group, channel: TransportChannel?, onClick: () -> Unit) {
+    val hasUnread = group.unreadCount > 0
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ContactAvatar(alias = group.name, photoUri = null, isSelf = false)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            group.name,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Normal),
+            color = if (hasUnread) RamkaAccent else MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (channel != null) {
+            Spacer(Modifier.width(8.dp))
+            ChannelBadge(channel, size = 16.dp)
+        }
+        if (hasUnread) {
+            Spacer(Modifier.width(8.dp))
+            UnreadBadge(count = group.unreadCount)
         }
     }
 }

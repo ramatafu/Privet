@@ -9,6 +9,7 @@ import androidx.navigation.navArgument
 import com.ramka.app.BuildConfig
 import com.ramka.app.ui.about.AboutScreen
 import com.ramka.app.ui.groups.GroupCreateScreen
+import com.ramka.app.ui.groups.GroupInfoScreen
 import com.ramka.app.ui.groups.GroupScreen
 import com.ramka.app.ui.radio.RadioScreen
 import com.ramka.app.ui.radio.BlePhoneScreen
@@ -27,6 +28,7 @@ object Routes {
     const val GENERAL_SETTINGS = "general_settings"
     const val ABOUT = "about"
     const val GROUP_CREATE = "group_create"
+    const val GROUP_INFO = "group_info/{groupId}" // экран «О группе» (кнопка «i» в шапке чата группы)
     const val GROUP = "group/{groupId}"
     const val RADIO = "radio" // только debug-сборка
     const val RADIO_WIFI = "radio_wifi" // только debug-сборка: «Подключить ноду (Wi-Fi)»
@@ -34,6 +36,7 @@ object Routes {
 
     fun chat(contactId: String) = "chat/$contactId"
     fun group(groupId: String) = "group/$groupId"
+    fun groupInfo(groupId: String) = "group_info/$groupId"
 
 }
 
@@ -68,7 +71,17 @@ fun RamkaNavHost() {
             )
         }
         composable(Routes.GROUP, arguments = listOf(navArgument("groupId") { type = NavType.StringType })) {
-            GroupScreen(onBack = { navController.popBackStack() })
+            GroupScreen(
+                onBack = { navController.popBackStack() },
+                onOpenInfo = { id -> navController.navigate(Routes.groupInfo(id)) }
+            )
+        }
+        composable(Routes.GROUP_INFO, arguments = listOf(navArgument("groupId") { type = NavType.StringType })) {
+            GroupInfoScreen(
+                onBack = { navController.popBackStack() },
+                // После выхода из группы чат группы пропадает: возвращаемся в список чатов, а не в удалённый чат.
+                onLeft = { navController.popBackStack(Routes.CONTACTS, inclusive = false) }
+            )
         }
         composable(Routes.QR) {
             QrScreen(onDone = { navController.popBackStack() })
