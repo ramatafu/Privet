@@ -185,9 +185,11 @@ class TcpMeshLink(
             }
             val s = opened
             if (!ok || s == null) {
-                _error.value = if (lostEarlier) TcpError.CONNECTION_LOST else TcpError.CONNECT_FAILED
+                // Сначала состояние, потом ошибка: когда наблюдатель видит ошибку, состояние уже DISCONNECTED (иначе мелькает «подключение» с ошибкой).
+                val reason = if (lostEarlier) TcpError.CONNECTION_LOST else TcpError.CONNECT_FAILED
                 _state.value = TcpState.DISCONNECTED
-                note("не удалось подключиться: ${_error.value}")
+                _error.value = reason
+                note("не удалось подключиться: $reason")
                 return
             }
             if (wanted != key) { s.close(); return }
